@@ -1,5 +1,5 @@
 import {
-  PROPERTY_BY_ID, GROUP_PROPERTIES, GROUP_WEIGHTS, money,
+  PROPERTY_BY_ID, GROUP_PROPERTIES, GROUP_WEIGHTS, CARDS_BY_DECK, money,
 } from './data.js';
 import { MAX_TRADE_OFFERS_PER_TURN } from './engine.js';
 
@@ -235,7 +235,7 @@ export class OptimalAI {
       action = 'roll';
       reason = 'выкуп невозможен, используем последнюю попытку дубля';
     }
-    this.logDecision(playerId, `${action === 'roll' ? 'пытаться выбросить дубль' : action === 'pay' ? 'заплатить $50' : 'использовать карточку'}: ${reason}.`);
+    this.logDecision(playerId, `${action === 'roll' ? 'пытаться выбросить дубль' : action === 'pay' ? 'заплатить 50 000 ₽' : 'использовать карточку'}: ${reason}.`);
     return action;
   }
 
@@ -450,9 +450,21 @@ export class OptimalAI {
       const decision = this.auctionDecision(playerId);
       return decision.pass ? `Пропустите аукцион. ${decision.reason}.` : `Сделайте ставку ${money(decision.bid)}. ${decision.reason}.`;
     }
+    if (phase === 'awaitingCard' && state.pendingCard) {
+      const deckName = state.pendingCard.deck;
+      const deckLabel = deckName === 'chance' ? 'Шанс' : 'Общественная казна';
+      const cards = CARDS_BY_DECK[deckName] || [];
+      const money_cards = cards.filter((card) => card.effect.type === 'bank');
+      const avg = money_cards.reduce((sum, card) => sum + card.effect.amount, 0) / (money_cards.length || 1);
+      const move = cards.filter((card) => ['move', 'nearest', 'back'].includes(card.effect.type)).length;
+      const jail = cards.filter((card) => card.effect.type === 'jail').length;
+      const houses = this.game.ownedProperties(playerId).reduce((sum, property) => sum + (property.hotel ? 0 : property.houses), 0);
+      const hotels = this.game.ownedProperties(playerId).filter((property) => property.hotel).length;
+      return `Внесите карту «${deckLabel}» — симулятор применит эффект сам. В колоде ${cards.length} карт: перемещения — ${move}, денежные операции — ${money_cards.length} (средний денежный эффект ${avg > 0 ? '+' : ''}${Math.round(avg * 1000).toLocaleString('ru-RU')} ₽), отправка в тюрьму — ${jail}. Ваши постройки: ${houses} домов и ${hotels} отелей, поэтому карты ремонта обойдутся в ${money(houses * (deckName === 'chance' ? 25 : 40) + hotels * (deckName === 'chance' ? 100 : 115))}.`;
+    }
     if (phase === 'awaitingJail') {
       const action = this.chooseJailAction(playerId);
-      return action === 'roll' ? 'Выберите попытку выбросить дубль. Поздняя стратегия может оставить вас в тюрьме еще на один ход.' : action === 'pay' ? 'Заплатите $50 и получите право очередного броска.' : 'Используйте карточку выхода из тюрьмы.';
+      return action === 'roll' ? 'Выберите попытку выбросить дубль. Поздняя стратегия может оставить вас в тюрьме еще на один ход.' : action === 'pay' ? 'Заплатите 50 000 ₽ и получите право очередного броска.' : 'Используйте карточку выхода из тюрьмы.';
     }
     if (phase === 'awaitingRoll') {
       return state.context.jailRoll ? 'Бросайте кости для выхода из тюрьмы. Дубль освобождает и двигает фишку.' : `Бросайте кости. Ваш текущий резерв — ${money(player.balance)}; ИИ рекомендует сохранять ${money(this.cashReserve(playerId))}.`;
@@ -464,7 +476,7 @@ export class OptimalAI {
       if (action?.type === 'mortgage') return `Оформите залог на «${PROPERTY_BY_ID[action.propertyId].name}» для пополнения наличных.`;
       if (action?.type === 'unmortgage') return `Выкупите залог с «${PROPERTY_BY_ID[action.propertyId].name}», чтобы восстановить получение ренты.`;
       if (action?.type === 'trade') return `Рассмотрите обмен: ${action.reason}. Вы также можете завершить ход.`;
-      return `Сейчас оптимально завершить ход или вручную провести обмен. Вероятность попадания на Boardwalk — ${probability(39)}, на оранжевую группу — ${(this.markov.groupProbability('orange') * 100).toFixed(2)}%.`;
+      return `Сейчас оптимально завершить ход или вручную провести обмен. Вероятность попадания на улицу Арбат — ${probability(39)}, на оранжевую группу — ${(this.markov.groupProbability('orange') * 100).toFixed(2)}%.`;
     }
     if (phase === 'awaitingTrade') return 'Ожидается ответ на предложение обмена.';
     return 'Ход выполняется автоматически.';

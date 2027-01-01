@@ -95,8 +95,15 @@ output { font-size: 13px; color: var(--green-2); font-weight: 700; }
 .board-cell.corner { background: #e7eee4; }
 .board-cell .cell-inner { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 3px; text-align: center; }
 .board-cell .cell-number { position: absolute; top: 2px; left: 3px; color: #89958a; font-size: 8px; }
-.board-cell .cell-name { max-width: 100%; font-size: clamp(7px, .72vw, 11px); font-weight: 800; line-height: 1.05; overflow-wrap: anywhere; }
-.board-cell .cell-price { color: #637168; font-size: clamp(7px, .65vw, 10px); }
+.board-cell .cell-name {
+  max-width: 100%; font-size: clamp(7px, .66vw, 10px); font-weight: 800; line-height: 1.02;
+  overflow-wrap: break-word; hyphens: auto;
+}
+/* Русские названия длиннее английских: в узких вертикальных клетках разворачиваем подпись столбиком. */
+.board-cell.left .cell-name, .board-cell.right .cell-name { writing-mode: vertical-rl; text-orientation: mixed; }
+.board-cell.left .cell-inner, .board-cell.right .cell-inner { padding: 2px 1px; }
+.board-cell .cell-price { color: #637168; font-size: clamp(6px, .58vw, 9px); }
+.board-cell.left .cell-price, .board-cell.right .cell-price { font-size: clamp(6px, .55vw, 8px); letter-spacing: -.02em; }
 .board-cell .color-strip { position: absolute; left: 0; right: 0; height: 6px; background: var(--group-color); }
 .board-cell.bottom .color-strip { bottom: 0; }
 .board-cell.top .color-strip { top: 0; }
@@ -227,3 +234,32 @@ output { font-size: 13px; color: var(--green-2); font-weight: 700; }
   .modal { padding: 18px; }
   .trade-columns { grid-template-columns: 1fr; }
 }
+
+/* --- Быстрый ввод кубиков, карт и подсказка внутри обязательных окон --- */
+.dice-entry { display: grid; gap: 10px; }
+.die-row { display: grid; gap: 5px; }
+.die-label { color: var(--muted); font-size: 10px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+.die-buttons { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+.die-btn {
+  padding: 9px 0; border: 1px solid #cbd7d0; border-radius: 8px; background: #fff;
+  color: var(--ink); font-size: 15px; font-weight: 800; line-height: 1;
+  transition: transform .08s ease, background .12s ease, color .12s ease, border-color .12s ease;
+}
+.die-btn:hover { border-color: var(--green-2); transform: translateY(-1px); }
+.die-btn.active { border-color: var(--green); background: var(--green); color: #fff; box-shadow: 0 4px 12px rgba(18, 63, 53, .25); }
+.dice-entry input[type="number"] { display: none; }
+.dice-preview { margin: 2px 0 0; padding: 8px 10px; border-radius: 7px; background: #eef4ee; color: #37564b; font-size: 11px; }
+.card-options { display: grid; gap: 7px; max-height: 46vh; margin-top: 12px; overflow-y: auto; }
+.card-option {
+  padding: 10px 12px; border: 1px solid #cfdcd3; border-radius: 9px; background: #fff; text-align: left;
+  color: var(--ink); font-size: 12.5px; line-height: 1.45; transition: border-color .12s ease, background .12s ease, transform .08s ease;
+}
+.card-option:hover { border-color: var(--gold); background: #fffaec; transform: translateX(1px); }
+.card-option { display: flex; align-items: flex-start; gap: 9px; }
+.card-option-index {
+  flex: 0 0 auto; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 6px;
+  background: #eef4ee; color: var(--green-2); font-size: 10px; font-weight: 800;
+}
+.card-option:hover .card-option-index { background: var(--gold); color: #fff; }
+.card-option-text { display: block; }
+.modal .hint-box { margin: 14px 0 4px; }

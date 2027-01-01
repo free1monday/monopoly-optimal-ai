@@ -1,5 +1,6 @@
 import {
-  BOARD, PROPERTY_BY_ID, GROUPS, GROUP_PROPERTIES, GROUP_WEIGHTS, money,
+  BOARD, PROPERTY_BY_ID, GROUPS, GROUP_PROPERTIES, GROUP_WEIGHTS, CARDS_BY_DECK,
+  money, moneyShort,
 } from './data.js';
 import { MonopolyGame, MAX_TRADE_OFFERS_PER_TURN } from './engine.js';
 import { OptimalAI } from './ai.js';
@@ -10,10 +11,18 @@ const esc = (value) => String(value ?? '').replace(/[&<>'"]/g, (character) => ({
 }[character]));
 const PHASES = {
   awaitingRoll: 'Ожидается бросок', awaitingJail: 'Решение по тюрьме',
-  awaitingPurchase: 'Покупка или аукцион', awaitingAuction: 'Аукцион',
+  awaitingPurchase: 'Покупка или аукцион', awaitingCard: 'Ввод карты Шанс / Казна',
+  awaitingAuction: 'Аукцион',
   awaitingActions: 'Управление активами', awaitingTrade: 'Ответ на обмен',
   gameOver: 'Партия завершена',
 };
+const DIE_FACES = [1, 2, 3, 4, 5, 6];
+
+/** Ближайшая клетка по ходу движения — подсказка «на какое поле». */
+function nearestLanding(fromId, steps) {
+  const target = (fromId + steps + 40) % 40;
+  return { id: target, cell: BOARD[target], passedGo: fromId + steps >= 40 };
+}
 const SPEEDS = [1400, 700, 300, 80, 0];
 const SPEED_LABELS = ['Медленно', 'Неторопливо', 'Обычная', 'Быстро', 'Мгновенно'];
 
@@ -44,6 +53,8 @@ export class GameUI {
     this.modalKey = '';
     this.logLimit = 90;
     this.toastTimer = null;
+    this.dieValues = [1, 1];
+    this.diceEntryKey = '';
     this.nameValues = Array.from({ length: 6 }, (_, index) => `Игрок ${index + 1}`);
     this.elements = {
       lobby: $('#lobby'), game: $('#game'), board: $('#board'), players: $('#players'),
@@ -78,13 +89,30 @@ export class GameUI {
       const button = event.target.closest('[data-action]');
       if (button) this.handleAction(button.dataset.action);
     });
+    this.elements.actions.addEventListener('click', (event) => {
+      const dieButton = event.target.closest('[data-die]');
+      if (dieButton) this.pickDie(Number(dieButton.dataset.die), Number(dieButton.dataset.value));
+    });
+    this.elements.actions.addEventListener('change', (event) => {
+      const input = event.target.closest('#die-one, #die-two');
+      if (!input) return;
+      const value = Math.round(Number(input.value));
+      if (Number.isInteger(value) && value >= 1 && value <= 6) {
+        this.dieValues[input.id === 'die-one' ? 0 : 1] = value;
+        this.syncManualDice();
+      }
+    });
     this.elements.actions.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' && event.target.matches('#die-one, #die-two')) {
+      if (event.key === 'Enter' && event.target.matches('#action-panel .die-btn, #action-panel .dice-entry')) {
         event.preventDefault();
         this.handleAction('manual-roll');
       }
     });
     this.elements.modal.addEventListener('click', (event) => this.handleModalClick(event));
+    this.elements.modal.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-action]');
+      if (button) this.handleAction(button.dataset.action);
+    });
     this.elements.modal.addEventListener('submit', (event) => this.handleModalSubmit(event));
     this.elements.modal.addEventListener('change', (event) => {
       if (event.target.id === 'trade-partner') this.openTradeModal(Number(event.target.value));
@@ -126,7 +154,7 @@ export class GameUI {
     const human = manual ? false : !$('#observer-mode').checked;
     const names = manual ? this.nameValues.slice(0, playerCount) : [];
     this.speed = Number($('#speed').value);
-    this.game = new MonopolyGame({ playerCount, human, manual, names });
+    this.game = new MonopolyGame({ playerCount, human, manual, names, cardsAuto: !manual });
     this.ai = new OptimalAI(this.game);
     this.elements.lobby.hidden = true;
     this.elements.game.hidden = false;
@@ -165,7 +193,7 @@ export class GameUI {
       return this.game.player(state.auction.turn).isHuman;
     }
     const player = this.game.currentPlayer;
-    return player.isHuman && ['awaitingRoll', 'awaitingJail', 'awaitingPurchase', 'awaitingActions'].includes(state.phase);
+    return player.isHuman && ['awaitingRoll', 'awaitingJail', 'awaitingPurchase', 'awaitingCard', 'awaitingActions'].includes(state.phase);
   }
 
   loop() {
@@ -277,14 +305,15 @@ export class GameUI {
     try {
       if (action === 'roll') this.game.rollDice();
       else if (action === 'manual-roll') {
-        const first = Number($('#die-one').value);
-        const second = Number($('#die-two').value);
+        const first = this.dieValues[0];
+        const second = this.dieValues[1];
         if (!Number.isInteger(first) || !Number.isInteger(second) || first < 1 || first > 6 || second < 1 || second > 6) {
           throw new Error('Введите значения обоих кубиков от 1 до 6');
         }
         this.game.rollDice([first, second]);
       } else if (action === 'end-turn') this.game.endTurn();
       else if (action === 'open-purchase') this.openPurchaseModal();
+      else if (action === 'open-card') this.openCardModal();
       else if (action === 'open-jail') this.openJailModal();
       else if (action === 'open-auction') this.openAuctionModal();
       else if (action === 'open-build') this.openBuildModal();
@@ -297,6 +326,45 @@ export class GameUI {
     } catch (error) {
       this.toast(error.message);
     }
+  }
+
+  pickDie(index, value) {
+    if (!Number.isInteger(value) || value < 1 || value > 6) return;
+    this.dieValues[index] = value;
+    this.syncManualDice();
+  }
+
+  /** Быстрое обновление кнопок кубиков без перерисовки всей панели. */
+  syncManualDice() {
+    const [d1, d2] = this.dieValues;
+    document.querySelectorAll('#action-panel .die-btn').forEach((button) => {
+      const active = Number(button.dataset.value) === this.dieValues[Number(button.dataset.die)];
+      button.classList.toggle('active', active);
+    });
+    const one = $('#die-one');
+    const two = $('#die-two');
+    if (one) one.value = d1;
+    if (two) two.value = d2;
+    const submit = document.querySelector('#action-panel [data-action="manual-roll"]');
+    if (submit) submit.textContent = `Внести бросок ${d1} + ${d2}`;
+    const preview = document.querySelector('#action-panel .dice-preview');
+    if (preview && this.game) {
+      const next = nearestLanding(this.game.currentPlayer.position, d1 + d2);
+      preview.textContent = `Сумма ${d1 + d2} → поле ${next.id} «${next.cell?.name || ''}»${next.passedGo ? ' · проход «Вперёд» +200 000 ₽' : ''}`;
+    }
+  }
+
+  /** Кнопка подсказки AI внутри обязательного окна. */
+  hintButton(label = 'Показать оптимальное решение AI') {
+    return `<button class="button hint-button" type="button" data-action="hint">${esc(label)}</button>`;
+  }
+
+  /** Кнопки быстрого ввода стандартных карт «Шанс» и «Казна». */
+  cardButtons(deckName) {
+    const cards = CARDS_BY_DECK[deckName] || [];
+    return cards.map((card, index) => `<button class="card-option" type="button" data-card-id="${esc(card.id)}" data-card-deck="${esc(deckName)}">
+        <span class="card-option-index">${index + 1}</span><span class="card-option-text">${esc(card.text)}</span>
+      </button>`).join('');
   }
 
   render() {
@@ -339,7 +407,7 @@ export class GameUI {
       const classes = ['board-cell', position.side];
       if (cell.type !== 'property' && cell.type !== 'railroad' && cell.type !== 'utility') classes.push('corner');
       const name = cell.short || cell.name;
-      const price = cell.price ? `<span class="cell-price">${money(cell.price)}</span>` : '';
+      const price = cell.price ? `<span class="cell-price">${moneyShort(cell.price)}</span>` : '';
       const ownerMarker = owner ? `<span class="owner-marker" style="background:${owner.color}" title="${esc(owner.name)}"></span>` : '';
       const buildings = property && this.game.buildingLevel(property) ? `<span class="buildings">${levelLabel(this.game, property)}</span>` : '';
       const tokenHtml = tokens.map((player) => `<span class="token" style="background:${player.color}" title="${esc(player.name)}">${esc(initials(player))}</span>`).join('');
@@ -406,12 +474,34 @@ export class GameUI {
     let content = '';
     if (state.phase === 'awaitingRoll') {
       if (this.isManual()) {
-        content = `<p>${state.context.jailRoll ? 'Внесите реальный результат броска для попытки выйти из тюрьмы.' : 'Бросьте кубики вживую и внесите оба значения в симулятор.'}</p><div class="dice-entry"><label>Кубик 1<input id="die-one" type="number" min="1" max="6" step="1" value="${state.dice[0]}" required></label><label>Кубик 2<input id="die-two" type="number" min="1" max="6" step="1" value="${state.dice[1]}" required></label><button class="button button-primary" data-action="manual-roll">Внести бросок</button></div><div class="action-buttons"><button class="button hint-button" data-action="hint">Показать оптимальное решение AI</button></div>`;
+        const [first, second] = this.dieValues;
+        const diceKey = `${state.turn}-${state.current}-${state.context.jailRoll ? 'jail' : 'free'}`;
+        if (this.diceEntryKey !== diceKey) {
+          this.diceEntryKey = diceKey;
+          this.dieValues = [1, 1];
+        }
+        const [d1, d2] = this.dieValues;
+        const next = nearestLanding(player.position, d1 + d2);
+        const predicted = next.cell
+          ? `Сумма ${d1 + d2} → поле ${next.id} «${next.cell.name}»${next.passedGo ? ' · проход «Вперёд» +200 000 ₽' : ''}`
+          : `Сумма ${d1 + d2}`;
+        content = `<p>${state.context.jailRoll ? 'Внесите реальный результат броска для попытки выйти из тюрьмы.' : 'Бросьте кубики вживую и внесите оба значения в симулятор.'}</p>
+          <div class="dice-entry">
+            <div class="die-row"><span class="die-label">Кубик 1</span><div class="die-buttons">${DIE_FACES.map((face) => `<button class="die-btn ${d1 === face ? 'active' : ''}" type="button" data-die="0" data-value="${face}">${face}</button>`).join('')}</div></div>
+            <div class="die-row"><span class="die-label">Кубик 2</span><div class="die-buttons">${DIE_FACES.map((face) => `<button class="die-btn ${d2 === face ? 'active' : ''}" type="button" data-die="1" data-value="${face}">${face}</button>`).join('')}</div></div>
+            <input id="die-one" type="number" min="1" max="6" step="1" value="${d1}" required aria-label="Кубик 1">
+            <input id="die-two" type="number" min="1" max="6" step="1" value="${d2}" required aria-label="Кубик 2">
+            <button class="button button-primary" data-action="manual-roll">Внести бросок ${d1} + ${d2}</button>
+          </div>
+          <p class="dice-preview">${esc(predicted)}</p>
+          <div class="action-buttons"><button class="button hint-button" data-action="hint">Показать оптимальное решение AI</button></div>`;
       } else {
         content = `<p>${state.context.jailRoll ? 'Попытка выбросить дубль для выхода из тюрьмы.' : 'Бросьте две кости, чтобы продолжить ход.'}</p><div class="action-buttons"><button class="button button-primary" data-action="roll">Бросить кости</button><button class="button hint-button" data-action="hint">Подсказка AI</button></div>`;
       }
     } else if (state.phase === 'awaitingJail') {
-      content = `<p>В тюрьме: можно остаться, заплатить $50, использовать карточку или внести бросок.</p><div class="action-buttons"><button class="button button-primary" data-action="open-jail">${this.isManual() ? 'Пас / выйти за $50' : 'Решить по тюрьме'}</button><button class="button hint-button" data-action="hint">Подсказка AI</button></div>`;
+      content = `<p>В тюрьме: можно остаться, заплатить 50 000 ₽, использовать карточку или внести бросок.</p><div class="action-buttons"><button class="button button-primary" data-action="open-jail">${this.isManual() ? 'Пас / выйти за 50 000 ₽' : 'Решить по тюрьме'}</button><button class="button hint-button" data-action="hint">Подсказка AI</button></div>`;
+    } else if (state.phase === 'awaitingCard') {
+      content = `<p>${state.pendingCard?.deck === 'chance' ? 'Выпала клетка «Шанс».' : 'Выпала клетка «Общественная казна».'} Внесите вытянутую карту — симулятор применит её эффект.</p><div class="action-buttons"><button class="button button-primary" data-action="open-card">Внести карту</button><button class="button hint-button" data-action="hint">Подсказка AI</button></div>`;
     } else if (state.phase === 'awaitingPurchase') {
       content = '<p>Свободный объект ждёт решения. «Пас» запускает обязательный аукцион.</p><div class="action-buttons"><button class="button button-primary" data-action="open-purchase">Решить покупку</button><button class="button hint-button" data-action="hint">Подсказка AI</button></div>';
     } else if (state.phase === 'awaitingAuction') {
@@ -437,7 +527,8 @@ export class GameUI {
     const state = this.game.state;
     let required = null;
     if (!state.gameOver && this.game.currentPlayer.isHuman) {
-      if (state.phase === 'awaitingPurchase' && state.pending) required = { key: `purchase-${state.current}-${state.pending.propertyId}`, open: () => this.openPurchaseModal() };
+      if (state.phase === 'awaitingCard' && state.pendingCard) required = { key: `card-${state.current}-${state.turn}-${state.pendingCard.deck}`, open: () => this.openCardModal() };
+      else if (state.phase === 'awaitingPurchase' && state.pending) required = { key: `purchase-${state.current}-${state.pending.propertyId}`, open: () => this.openPurchaseModal() };
       else if (state.phase === 'awaitingJail') required = { key: `jail-${state.current}-${state.turn}`, open: () => this.openJailModal() };
     }
     if (state.phase === 'awaitingAuction' && state.auction && this.game.player(state.auction.turn).isHuman) {
@@ -474,35 +565,37 @@ export class GameUI {
     return `<h2 id="modal-title">${esc(title)}</h2>${closable ? '<button class="modal-close" data-modal-action="close" aria-label="Закрыть">×</button>' : ''}`;
   }
 
-  openPurchaseModal() {
+  openPurchaseModal(extra = '') {
     const state = this.game.state;
     if (state.phase !== 'awaitingPurchase' || !state.pending) return;
     const cell = PROPERTY_BY_ID[state.pending.propertyId];
     const player = this.game.currentPlayer;
     const property = this.game.propertyState(cell.id);
     const html = `${this.modalHeader(`Покупка: ${cell.name}`)}
-      <p>${esc(player.name)}, вы попали на свободный объект. Если выберете «Пас», банк немедленно проведёт аукцион со стартовой ставкой $1.</p>
-      <div class="detail-grid"><div><small>Цена</small><strong>${money(cell.price)}</strong></div><div><small>Ваш баланс после покупки</small><strong>${money(player.balance - cell.price)}</strong></div><div><small>Базовая рента</small><strong>${cell.type === 'property' ? money(cell.rents[0]) : cell.type === 'railroad' ? 'от $25' : '4× / 10× бросок'}</strong></div><div><small>Вес группы AI</small><strong>${GROUP_WEIGHTS[cell.group]}</strong></div></div>
+      <p>${esc(player.name)}, вы попали на свободный объект. Если выберете «Пас», банк немедленно проведёт аукцион со стартовой ставкой 1 000 ₽.</p>
+      <div class="detail-grid"><div><small>Цена</small><strong>${money(cell.price)}</strong></div><div><small>Ваш баланс после покупки</small><strong>${money(player.balance - cell.price)}</strong></div><div><small>Базовая рента</small><strong>${cell.type === 'property' ? money(cell.rents[0]) : cell.type === 'railroad' ? `от ${money(25)}` : '4× / 10× бросок'}</strong></div><div><small>Вес группы AI</small><strong>${GROUP_WEIGHTS[cell.group]}</strong></div></div>
       <p>Текущий владелец: банк. ${property.mortgaged ? 'Объект в залоге.' : ''}</p>
-      <div class="modal-actions"><button class="button button-danger" data-modal-action="decline" data-property-id="${cell.id}">Пас · аукцион</button><button class="button button-primary" data-modal-action="buy" data-property-id="${cell.id}" ${player.balance < cell.price ? 'disabled' : ''}>Купить за ${money(cell.price)}</button></div>`;
+      ${extra}
+      <div class="modal-actions">${this.hintButton()}<button class="button button-danger" data-modal-action="decline" data-property-id="${cell.id}">Пас · аукцион</button><button class="button button-primary" data-modal-action="buy" data-property-id="${cell.id}" ${player.balance < cell.price ? 'disabled' : ''}>Купить за ${money(cell.price)}</button></div>`;
     this.openModal(html, `purchase-${player.id}-${cell.id}`, 'required');
   }
 
-  openJailModal() {
+  openJailModal(extra = '') {
     const state = this.game.state;
     if (state.phase !== 'awaitingJail') return;
     const player = this.game.currentPlayer;
     const manual = this.isManual();
     const passDisabled = player.jailTurns >= 2;
     const html = `${this.modalHeader('Тюрьма')}
-      <p>${esc(player.name)}, попыток неудачных бросков: <strong>${player.jailTurns}/3</strong>. После третьей неудачи обязательный выход требует $50 или карточки.</p>
+      <p>${esc(player.name)}, попыток неудачных бросков: <strong>${player.jailTurns}/3</strong>. После третьей неудачи обязательный выход требует 50 000 ₽ или карточки.</p>
       <div class="detail-grid"><div><small>Наличные</small><strong>${money(player.balance)}</strong></div><div><small>Карточки выхода</small><strong>${player.jailCards.length}</strong></div></div>
-      ${manual ? '<p class="field-hint">«Пас» записывает пропущенную попытку и завершает ход. На третьей попытке нужно внести бросок, использовать карточку или заплатить $50.</p>' : ''}
-      <div class="modal-actions">${manual ? `<button class="button" data-modal-action="jail-pass" ${passDisabled ? 'disabled' : ''}>Пас — остаться в тюрьме</button>` : ''}<button class="button" data-modal-action="jail-roll">${manual ? 'Внести бросок / попытаться дубль' : 'Попытаться дубль'}</button><button class="button" data-modal-action="jail-card" ${!player.jailCards.length ? 'disabled' : ''}>Использовать карточку</button><button class="button button-primary" data-modal-action="jail-pay" ${player.balance < 50 ? 'disabled' : ''}>Выйти за $50</button></div>`;
+      ${manual ? '<p class="field-hint">«Пас» записывает пропущенную попытку и завершает ход. На третьей попытке нужно внести бросок, использовать карточку или заплатить 50 000 ₽.</p>' : ''}
+      ${extra}
+      <div class="modal-actions">${this.hintButton()}${manual ? `<button class="button" data-modal-action="jail-pass" ${passDisabled ? 'disabled' : ''}>Пас — остаться в тюрьме</button>` : ''}<button class="button" data-modal-action="jail-roll">${manual ? 'Внести бросок / попытаться дубль' : 'Попытаться дубль'}</button><button class="button" data-modal-action="jail-card" ${!player.jailCards.length ? 'disabled' : ''}>Использовать карточку</button><button class="button button-primary" data-modal-action="jail-pay" ${player.balance < 50 ? 'disabled' : ''}>Выйти за ${money(50)}</button></div>`;
     this.openModal(html, `jail-${player.id}-${state.turn}`, 'required');
   }
 
-  openAuctionModal() {
+  openAuctionModal(extra = '') {
     const state = this.game.state;
     const auction = state.auction;
     if (state.phase !== 'awaitingAuction' || !auction || !this.game.player(auction.turn).isHuman) return;
@@ -512,18 +605,19 @@ export class GameUI {
     const html = `${this.modalHeader(`Аукцион: ${cell.name}`)}
       <p>${esc(bidder.name)}, ваша очередь. Участвуют все активные игроки, включая отказавшегося от покупки.</p>
       <div class="auction-current">Текущая ставка<strong>${money(auction.currentBid)}</strong><small>${auction.highestBidder === null ? 'ставок пока нет' : `лидер: ${esc(this.game.player(auction.highestBidder).name)}`}</small></div>
-      <form id="auction-form"><label for="auction-amount">Ваша ставка (минимум ${money(minimum)})</label><input id="auction-amount" name="amount" type="number" min="${minimum}" max="${bidder.balance}" step="1" value="${minimum}" required><div class="modal-actions"><button class="button" type="button" data-modal-action="auction-pass">Пас</button><button class="button button-primary" type="submit">Сделать ставку</button></div></form>`;
+      <form id="auction-form"><label for="auction-amount">Ваша ставка (минимум ${money(minimum)})</label><input id="auction-amount" name="amount" type="number" min="${minimum}" max="${bidder.balance}" step="1" value="${minimum}" required>${extra}<div class="modal-actions">${this.hintButton()}<button class="button" type="button" data-modal-action="auction-pass">Пас</button><button class="button button-primary" type="submit">Сделать ставку</button></div></form>`;
     this.openModal(html, `auction-${cell.id}-${bidder.id}-${auction.currentBid}-${auction.highestBidder}`, 'required');
   }
 
-  openTradeResponseModal(offer) {
+  openTradeResponseModal(offer, extra = '') {
     const initiator = this.game.player(offer.initiatorId);
     const partner = this.game.player(offer.partnerId);
     const html = `${this.modalHeader('Предложение обмена')}
       <p><strong>${esc(initiator.name)}</strong> предлагает обмен <strong>${esc(partner.name)}</strong>.</p>
       <div class="trade-columns"><div class="trade-column"><h3>${esc(initiator.name)} отдаёт</h3><p>${esc(this.describeTradeSide(offer.initiatorGives))}</p></div><div class="trade-column"><h3>${esc(partner.name)} отдаёт</h3><p>${esc(this.describeTradeSide(offer.partnerGives))}</p></div></div>
       <p>Это предложение ${this.game.state.tradeOffersThisTurn}/${MAX_TRADE_OFFERS_PER_TURN} за текущий ход.</p>
-      <div class="modal-actions"><button class="button button-danger" data-modal-action="trade-reject">Отклонить</button><button class="button button-primary" data-modal-action="trade-accept">Принять обмен</button></div>`;
+      ${extra}
+      <div class="modal-actions">${this.hintButton()}<button class="button button-danger" data-modal-action="trade-reject">Отклонить</button><button class="button button-primary" data-modal-action="trade-accept">Принять обмен</button></div>`;
     this.openModal(html, `trade-${offer.id}`, 'required');
   }
 
@@ -583,8 +677,62 @@ export class GameUI {
   openHint() {
     if (!this.game || !this.game.currentPlayer.isHuman) return;
     const hint = this.ai.getHint(this.game.currentPlayer.id);
-    const html = `${this.modalHeader('Подсказка OptimalAI', true)}<div class="hint-box">${esc(hint)}</div><p>Подсказка использует текущее состояние игры, стационарные вероятности и Expected Value. Это рекомендации, а не гарантия результата.</p><div class="modal-actions"><button class="button button-primary" data-modal-action="close">Понятно</button></div>`;
+    const body = `<div class="hint-box">${esc(hint)}</div><p>Подсказка использует текущее состояние игры, стационарные вероятности и Expected Value. Это рекомендации, а не гарантия результата.</p>`;
+    // If a mandatory decision is on the table, show the hint inside that window
+    // instead of covering it with a separate modal.
+    const requiredOpener = this.requiredModalOpener();
+    if (requiredOpener) {
+      requiredOpener(body);
+      return;
+    }
+    const html = `${this.modalHeader('Подсказка OptimalAI', true)}${body}<div class="modal-actions"><button class="button button-primary" data-modal-action="close">Понятно</button></div>`;
     this.openModal(html, 'custom-hint', 'custom');
+  }
+
+  /** Возвращает функцию, открывающую текущее обязательное окно с дополнительным блоком. */
+  requiredModalOpener() {
+    const state = this.game?.state;
+    if (!state || state.gameOver) return null;
+    if (state.phase === 'awaitingCard' && state.pendingCard) return (extra = '') => this.openCardModal(extra);
+    if (state.phase === 'awaitingPurchase' && state.pending) return (extra = '') => this.openPurchaseModal(extra);
+    if (state.phase === 'awaitingJail') return (extra = '') => this.openJailModal(extra);
+    if (state.phase === 'awaitingAuction' && state.auction && this.game.player(state.auction.turn).isHuman) {
+      return (extra = '') => this.openAuctionModal(extra);
+    }
+    if (state.phase === 'awaitingTrade' && state.pendingTrade && this.game.player(state.pendingTrade.partnerId).isHuman) {
+      return (extra = '') => this.openTradeResponseModal(state.pendingTrade, extra);
+    }
+    return null;
+  }
+
+  openCardModal(extra = '') {
+    const state = this.game.state;
+    if (state.phase !== 'awaitingCard' || !state.pendingCard) return;
+    const deckName = state.pendingCard.deck;
+    const deckLabel = deckName === 'chance' ? 'Шанс' : 'Общественная казна';
+    const player = this.game.currentPlayer;
+    const position = this.game.currentPlayer.position;
+    this.dieValues = this.dieValues || [state.dice[0], state.dice[1]];
+    const diceTotal = state.dice[0] + state.dice[1];
+    const html = `${this.modalHeader(`Карта: ${deckLabel}`)}
+      <p>${esc(player.name)}, вы на клетке «${esc(BOARD[state.pendingCard.cellId]?.name || deckLabel)}». Внесите карту, которую реально вытянули из колоды — эффект применится автоматически.</p>
+      <div class="card-options">${this.cardButtons(deckName)}</div>
+      <p class="field-hint">Сумма кубиков для расчётов: ${diceTotal} · ваша клетка: ${position}. Если эффект перемещает фишку, симулятор сам откроет следующее обязательное решение.</p>
+      ${extra}
+      <div class="modal-actions">${this.hintButton()}</div>`;
+    this.openModal(html, `card-${player.id}-${state.turn}-${deckName}`, 'required');
+    this.elements.modal.querySelectorAll('[data-card-id]').forEach((button) => {
+      button.addEventListener('click', () => this.submitCard(button.dataset.cardId));
+    });
+  }
+
+  submitCard(cardId) {
+    try {
+      this.game.cardAction({ id: cardId });
+      this.afterHumanAction();
+    } catch (error) {
+      this.toast(error.message);
+    }
   }
 
   openPropertyDetails(id) {

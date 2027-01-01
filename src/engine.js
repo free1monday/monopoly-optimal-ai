@@ -1,6 +1,6 @@
 import {
   BOARD, PROPERTY_BY_ID, GROUP_PROPERTIES, CHANCE_CARDS, COMMUNITY_CHEST_CARDS,
-  PLAYER_COLORS, money,
+  CARDS_BY_DECK, PLAYER_COLORS, money, moneyShort,
 } from './data.js';
 
 export const MAX_TRADE_OFFERS_PER_TURN = 2;
@@ -30,10 +30,15 @@ const shuffled = (cards, rng) => {
  * tested in Node and the same engine can drive a browser or a simulation.
  */
 export class MonopolyGame {
-  constructor({ playerCount = 4, human = true, manual = false, names = [], rng = Math.random } = {}) {
+  constructor({
+    playerCount = 4, human = true, manual = false, names = [], rng = Math.random, cardsAuto = false,
+  } = {}) {
     if (playerCount < 2 || playerCount > 6) throw new Error('Игроков должно быть от 2 до 6');
     this.rng = rng;
     this.manual = manual;
+    // Manual hot-seat mode asks which real card was drawn (cardsAuto = false);
+    // bots and auto mode draw from the shuffled deck as usual.
+    this.cardsAuto = cardsAuto;
     this.logSequence = 0;
     const botNumber = { value: 0 };
     const players = Array.from({ length: playerCount }, (_, id) => {
@@ -73,6 +78,7 @@ export class MonopolyGame {
       dice: [1, 1],
       context: freshContext(),
       pending: null,
+      pendingCard: null,
       auction: null,
       pendingTrade: null,
       tradeOffersThisTurn: 0,
@@ -81,7 +87,7 @@ export class MonopolyGame {
       winner: null,
       lastEvent: null,
     };
-    this.log('Игра началась: у каждого игрока $1,500. Банк: 32 дома и 12 отелей.', 'system');
+    this.log(`Игра началась: у каждого игрока ${money(1500)}. Банк: 32 дома и 12 отелей.`, 'system');
     this.beginTurn();
   }
 
@@ -109,6 +115,7 @@ export class MonopolyGame {
     }
     state.context = freshContext();
     state.pending = null;
+    state.pendingCard = null;
     state.auction = null;
     state.pendingTrade = null;
     state.tradeOffersThisTurn = 0;
@@ -135,6 +142,7 @@ export class MonopolyGame {
     if (state.gameOver) return;
     const player = this.currentPlayer;
     state.pending = null;
+    state.pendingCard = null;
     state.auction = null;
     state.pendingTrade = null;
     if (player.active && state.context.extraRoll && !state.context.sentToJail && !state.context.suppressExtraRoll) {
@@ -158,7 +166,8 @@ export class MonopolyGame {
     if (state.phase !== 'awaitingRoll' || state.gameOver) throw new Error('Сейчас нельзя бросать кости');
     const player = this.currentPlayer;
     if (!player.active) return;
-    const dice = forcedDice || [this.die(), this.die()];
+    const dice = forcedDice || this.diceOverride || [this.die(), this.die()];
+    this.diceOverride = null;
     if (dice.length !== 2 || dice.some((die) => !Number.isInteger(die) || die < 1 || die > 6)) {
       throw new Error('Некорректные значения костей');
     }
@@ -190,6 +199,18 @@ export class MonopolyGame {
   }
 
   die() { return 1 + Math.floor(this.rng() * 6); }
+
+  /**
+   * Manual simulator entry point: the dice are already known (real roll).
+   * Kept as an alias so the UI does not need to know about internal fields.
+   */
+  rollDiceAt(first, second) {
+    if (!Number.isInteger(first) || !Number.isInteger(second) || first < 1 || first > 6 || second < 1 || second > 6) {
+      throw new Error('Значения кубиков должны быть целыми от 1 до 6');
+    }
+    this.diceOverride = [first, second];
+    this.rollDice();
+  }
 
   rollFromJail(player, dice, total, doubles) {
     const state = this.state;
@@ -244,6 +265,10 @@ export class MonopolyGame {
       this.finishTurn();
       return;
     }
+    if (state.pendingCard) {
+      state.phase = 'awaitingCard';
+      return;
+    }
     if (state.pending?.type === 'purchase') {
       state.phase = 'awaitingPurchase';
       return;
@@ -264,9 +289,9 @@ export class MonopolyGame {
     }
     if (action === 'pass') {
       // Manual hot-seat control: "pass" records a skipped jail attempt and
-      // ends the turn. The third attempt must be an actual roll, card or $50
+      // ends the turn. The third attempt must be an actual roll, card or 50 000 ₽
       // payment, just as the standard three-attempt rule requires.
-      if (player.jailTurns >= 2) throw new Error('На третьей попытке нужно бросить кости, использовать карточку или заплатить $50');
+      if (player.jailTurns >= 2) throw new Error('На третьей попытке нужно бросить кости, использовать карточку или заплатить 50 000 ₽');
       player.jailTurns += 1;
       state.context.jailRoll = false;
       state.context.extraRoll = false;
@@ -284,7 +309,7 @@ export class MonopolyGame {
       player.jailTurns = 0;
       state.context.jailRoll = false;
       state.phase = 'awaitingRoll';
-      this.log(`${player.name} заплатил $50 и снова может бросить кости.`, 'jail');
+      this.log(`${player.name} заплатил 50 000 ₽ и снова может бросить кости.`, 'jail');
       return;
     }
     if (action === 'card') {
@@ -317,7 +342,7 @@ export class MonopolyGame {
       player.position = (player.position + direction + 40) % 40;
       if (direction === 1 && player.position === 0 && collectGO) {
         player.balance += 200;
-        this.log(`${player.name} прошел GO: банк выплатил $200.`, 'money');
+        this.log(`${player.name} прошёл «Вперёд»: банк выплатил 200 000 ₽.`, 'money');
       }
     }
   }
@@ -326,7 +351,7 @@ export class MonopolyGame {
     const distance = (target - player.position + 40) % 40;
     if (distance === 0 && target === 0) {
       player.balance += 200;
-      this.log(`${player.name} вернулся на GO: +$200.`, 'money');
+      this.log(`${player.name} вернулся на «Вперёд»: +200 000 ₽.`, 'money');
     } else {
       this.movePlayer(player, distance, collectGO);
     }
@@ -374,6 +399,12 @@ export class MonopolyGame {
       return;
     }
     if (cell.type === 'chance' || cell.type === 'community') {
+      if (depth === 0 && this.manual && !this.cardsAuto && player.isHuman) {
+        state.pendingCard = { deck: cell.type, cellId: cell.id };
+        state.phase = 'awaitingCard';
+        this.log(`${player.name} попал на «${cell.name}» — внесите вытянутую карту.`, 'card');
+        return;
+      }
       this.drawCard(player, cell.type, depth);
       return;
     }
@@ -382,15 +413,15 @@ export class MonopolyGame {
       return;
     }
     if (cell.type === 'goToJail') {
-      this.sendToJail(player, 'клетка Go To Jail');
+      this.sendToJail(player, 'клетка «Отправляйтесь в тюрьму»');
       return;
     }
     if (cell.type === 'jail') this.log(`${player.name} просто посещает тюрьму.`, 'jail');
-    if (cell.type === 'freeParking') this.log(`${player.name} на бесплатной парковке — без штрафов.`, 'info');
-    if (cell.type === 'go') this.log(`${player.name} на GO.`, 'info');
+    if (cell.type === 'freeParking') this.log(`${player.name} на бесплатной стоянке — без штрафов.`, 'info');
+    if (cell.type === 'go') this.log(`${player.name} на «Вперёд».`, 'info');
   }
 
-  drawCard(player, deckName, depth = 0) {
+  drawCard(player, deckName, depth = 0, cardSpec = null) {
     const state = this.state;
     if (depth > 4) {
       this.log('Цепочка карт ограничена защитой от зацикливания.', 'system');
@@ -401,11 +432,30 @@ export class MonopolyGame {
       deck = shuffled(state.discards?.[deckName] || [], this.rng);
       state.decks[deckName] = deck;
     }
-    if (!deck.length) {
-      this.log('Колода пуста — карта пропущена.', 'system');
-      return;
+    let card = null;
+    if (cardSpec) {
+      const choice = cardSpec.id
+        ? deck.find((item) => item.id === cardSpec.id)
+          || (CARDS_BY_DECK[deckName] || []).find((item) => item.id === cardSpec.id)
+        : null;
+      const chosen = choice || cardSpec;
+      if (chosen.effect?.type === 'jailCard') {
+        // A held card is not returned to the deck until it is used.
+        deck = deck.filter((item) => item.id !== chosen.id);
+        state.decks[deckName] = deck;
+        card = cloneCard(chosen);
+      } else {
+        const index = deck.findIndex((item) => item.id === chosen.id);
+        if (index >= 0) card = deck.splice(index, 1)[0];
+        else card = cloneCard(chosen);
+      }
+    } else {
+      if (!deck.length) {
+        this.log('Колода пуста — карта пропущена.', 'system');
+        return;
+      }
+      card = deck.shift();
     }
-    const card = deck.shift();
     const deckLabel = deckName === 'chance' ? 'Шанс' : 'Общественная казна';
     this.log(`${player.name} вытянул карту «${deckLabel}»: ${card.text}`, 'card');
     if (card.effect.type === 'jailCard') {
@@ -415,7 +465,7 @@ export class MonopolyGame {
     }
     // Non-held cards go to the bottom immediately, including when their effect
     // causes another card to be drawn.
-    deck.push(cloneCard(card));
+    state.decks[deckName].push(cloneCard(card));
     const effect = card.effect;
     if (effect.type === 'bank') {
       if (effect.amount >= 0) this.collectBank(player, effect.amount, card.text);
@@ -462,6 +512,25 @@ export class MonopolyGame {
     }
   }
 
+  /**
+   * Manual simulator: apply the card that was actually drawn from the real deck.
+   * `cardSpec` may be `{ id }` or a full card object ({ id, text, short, effect }).
+   */
+  cardAction(cardSpec) {
+    const state = this.state;
+    if (state.phase !== 'awaitingCard' || !state.pendingCard) {
+      throw new Error('Сейчас не требуется ввод карты');
+    }
+    const player = this.currentPlayer;
+    if (!player.isHuman) throw new Error('Карта вносится только для игрока-человека');
+    if (!cardSpec || (cardSpec.id === undefined && !cardSpec.effect)) throw new Error('Выберите карту');
+    const deckName = state.pendingCard.deck;
+    state.pendingCard = null;
+    state.phase = 'awaitingActions';
+    this.drawCard(player, deckName, 0, cardSpec);
+    this.afterMovement(player);
+  }
+
   buyProperty(playerId, propertyId) {
     const state = this.state;
     if (state.phase !== 'awaitingPurchase' || state.pending?.propertyId !== propertyId) {
@@ -504,7 +573,7 @@ export class MonopolyGame {
       history: [],
     };
     state.phase = 'awaitingAuction';
-    this.log(`Аукцион «${PROPERTY_BY_ID[propertyId].name}»: стартовая ставка $1; могут участвовать все игроки.`, 'auction');
+    this.log(`Аукцион «${PROPERTY_BY_ID[propertyId].name}»: стартовая ставка 1 000 ₽; могут участвовать все игроки.`, 'auction');
   }
 
   auctionMinimumBid() {

@@ -1,0 +1,105 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { MonopolyGame } from '../src/engine.js';
+import { OptimalAI } from '../src/ai.js';
+import {
+  BOARD, PROPERTY_BY_ID, CHANCE_CARDS, COMMUNITY_CHEST_CARDS, CARDS_BY_DECK, money, moneyShort,
+} from '../src/data.js';
+
+const makeManual = () => new MonopolyGame({
+  playerCount: 2, manual: true, names: ['Игрок 1', 'Игрок 2'], cardsAuto: false, rng: () => 0.42,
+});
+
+test('русская редакция: московские улицы и рубли на месте классических клеток', () => {
+  assert.equal(BOARD[0].name, 'Вперёд');
+  assert.equal(BOARD[1].name, 'Житная улица');
+  assert.equal(BOARD[11].name, 'Улица Полянка');
+  assert.equal(BOARD[13].name, 'Улица Сретенка');
+  assert.equal(BOARD[19].name, 'Рублёвское шоссе');
+  assert.equal(BOARD[37].name, 'Улица Малая Бронная');
+  assert.equal(BOARD[39].name, 'Улица Арбат');
+  assert.equal(BOARD[12].name, 'Электростанция');
+  assert.equal(BOARD[28].name, 'Водопровод');
+  assert.equal(BOARD[5].name, 'Рижская железная дорога');
+  assert.equal(BOARD[35].name, 'Ленинградский вокзал');
+  assert.equal(BOARD[30].name, 'Отправляйтесь в тюрьму');
+  // 28 объектов собственности с классической экономикой
+  assert.equal(Object.keys(PROPERTY_BY_ID).length, 28);
+  assert.equal(PROPERTY_BY_ID[1].price, 60);
+  assert.equal(PROPERTY_BY_ID[39].price, 400);
+});
+
+test('денежный формат — рубли, а не доллары', () => {
+  assert.equal(money(1500).replace(/\u00a0/g, ' '), '1 500 000 ₽');
+  assert.equal(money(60).replace(/\u00a0/g, ' '), '60 000 ₽');
+  assert.equal(moneyShort(400).replace(/\u00a0/g, ' '), '400 тыс.');
+  assert.equal(money(0).includes('$'), false);
+});
+
+test('колоды Шанс и Казна: по 16 карт с короткими подписями для быстрого ввода', () => {
+  assert.equal(CHANCE_CARDS.length, 16);
+  assert.equal(COMMUNITY_CHEST_CARDS.length, 16);
+  assert.equal(CARDS_BY_DECK.chance.length, 16);
+  assert.equal(CARDS_BY_DECK.community.length, 16);
+  for (const card of [...CHANCE_CARDS, ...COMMUNITY_CHEST_CARDS]) {
+    assert.ok(card.text.length > 5, `текст карты ${card.id}`);
+    assert.ok(card.short && card.short.length <= 32, `короткая подпись ${card.id}`);
+    assert.ok(card.effect && card.effect.type, `эффект ${card.id}`);
+  }
+  const texts = [...CHANCE_CARDS, ...COMMUNITY_CHEST_CARDS].map((card) => card.text);
+  assert.equal(texts.some((text) => /\$/.test(text)), false);
+});
+
+test('ручной ввод карты: ожидание ввода, применение эффекта и возврат в фазу действий', () => {
+  const game = makeManual();
+  game.rollDice([2, 5]);
+  assert.equal(game.currentPlayer.position, 7);
+  assert.equal(game.state.phase, 'awaitingCard');
+  assert.equal(game.state.pendingCard.deck, 'chance');
+  const balanceBefore = game.currentPlayer.balance;
+  game.cardAction({ id: 'chance-16' }); // +150 000 ₽
+  assert.equal(game.state.phase, 'awaitingActions');
+  assert.equal(game.currentPlayer.balance, balanceBefore + 150);
+  assert.equal(game.state.pendingCard, null);
+  // карта ушла в низ колоды, а не осталась в текущей позиции
+  assert.equal(game.state.decks.chance[game.state.decks.chance.length - 1].id, 'chance-16');
+});
+
+test('карта перемещения в ручном режиме открывает следующее обязательное решение', () => {
+  const game = makeManual();
+  game.rollDice([2, 5]);
+  game.cardAction({ id: 'chance-1' }); // на улицу Арбат
+  assert.equal(game.currentPlayer.position, 39);
+  assert.equal(game.state.phase, 'awaitingPurchase');
+  assert.equal(game.state.pending.propertyId, 39);
+});
+
+test('карта «Бесплатное освобождение из тюрьмы» остаётся у игрока', () => {
+  const game = makeManual();
+  game.rollDice([2, 5]);
+  game.cardAction({ id: 'chance-9' });
+  assert.equal(game.currentPlayer.jailCards.length, 1);
+  assert.equal(game.state.decks.chance.some((card) => card.id === 'chance-9'), false);
+  assert.equal(game.state.phase, 'awaitingActions');
+});
+
+test('бот-режим по-прежнему тянет карту из колоды автоматически', () => {
+  const game = new MonopolyGame({ playerCount: 2, human: false, rng: () => 0.42 });
+  game.state.current = 0;
+  game.state.phase = 'awaitingRoll';
+  game.currentPlayer.position = 0;
+  game.rollDice([2, 5]);
+  assert.equal(game.state.pendingCard, null);
+  assert.notEqual(game.state.phase, 'awaitingCard');
+  // карта применилась сразу, без остановки на ручной ввод
+  assert.ok(game.state.log.some((entry) => entry.text.includes('вытянул карту')));
+});
+
+test('подсказка ИИ работает в фазе ввода карты', () => {
+  const game = makeManual();
+  const ai = new OptimalAI(game);
+  game.rollDice([2, 5]);
+  const hint = ai.getHint(0);
+  assert.match(hint, /Шанс/);
+  assert.match(hint, /16 карт/);
+});
