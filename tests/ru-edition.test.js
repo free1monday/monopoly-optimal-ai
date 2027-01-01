@@ -168,3 +168,48 @@ test('бот-партия без аукциона завершается и не
   assert.equal(auctions, 0);
   assert.ok(guard < 20000, 'партия не должна зацикливаться');
 });
+
+test('индикатор позиции: отрыв лидера виден и в десятых долях процента', () => {
+  const game = new MonopolyGame({
+    playerCount: 2, manual: true, names: ['Игрок 1', 'Игрок 2'], cardsAuto: false, auction: false, rng: () => 0.42,
+  });
+  const initial = game.positionEstimate();
+  assert.ok(initial.every((row) => Math.abs(row.percentage - 50) < 1e-9));
+
+  game.rollDice([1, 2]);
+  game.buyProperty(0, 3); // Нагатинская улица
+  const later = game.positionEstimate();
+  assert.equal(later[0].playerId, 0);
+  assert.ok(later[0].percentage > 50, 'покупатель должен выйти вперёд');
+  assert.ok(later[0].percentage - later[1].percentage > 0.1, 'отрыв должен быть заметен в десятых');
+  assert.ok(Math.abs(later.reduce((sum, row) => sum + row.percentage, 0) - 100) < 1e-9);
+
+  // формат, который использует интерфейс: целые проценты без отрыва, десятые при отрыве
+  const format = (value) => {
+    const rounded = Math.round(value * 10) / 10;
+    return Number.isInteger(rounded) ? `${rounded.toFixed(0)}%` : `${rounded.toFixed(1)}%`;
+  };
+  assert.equal(format(later[0].percentage), '50.1%');
+  assert.equal(format(50), '50%');
+});
+
+test('капитал и индикатор позиции не ломаются на вокзалах и коммунальных клетках', () => {
+  const game = new MonopolyGame({ playerCount: 2, human: false, rng: () => 0.42 });
+  game.propertyState(5).owner = 0;  // Рижская железная дорога (нет houseCost)
+  game.propertyState(12).owner = 0; // Электростанция (нет houseCost)
+  game.propertyState(28).owner = 0; // Водопровод
+  assert.equal(Number.isFinite(game.netWorth(0)), true);
+  assert.equal(game.netWorth(0), 1500 + 200 + 150 + 150);
+  const estimate = game.positionEstimate();
+  assert.ok(estimate.every((row) => Number.isFinite(row.percentage)));
+  assert.ok(Math.abs(estimate.reduce((sum, row) => sum + row.percentage, 0) - 100) < 1e-9);
+  assert.equal(estimate[0].playerId, 0);
+  assert.ok(estimate[0].percentage > 50);
+
+  // Смешанный случай: и дома, и заложенный вокзал.
+  game.propertyState(1).owner = 0;
+  game.propertyState(1).houses = 2;
+  game.propertyState(25).owner = 0;
+  game.propertyState(25).mortgaged = true;
+  assert.equal(Number.isFinite(game.netWorth(0)), true);
+});

@@ -409,13 +409,21 @@ export class GameUI {
       this.elements.position.hidden = true;
       return;
     }
-    const estimates = this.game.positionEstimate();
-    const hasLeader = Boolean(estimates[0]?.active && estimates[0].percentage > (estimates[1]?.percentage || 0) + 0.05);
+    const estimates = this.game.positionEstimate().filter((row) => row.active);
+    const leader = estimates[0];
+    const runnerUp = estimates[1];
+    // Лидер определяется по отрыву в 1% — при округлении до целых процентов
+    // разница 50% / 50% больше не скрывает преимущество.
+    const hasLeader = Boolean(leader && (!runnerUp || leader.percentage - runnerUp.percentage >= 1));
+    const formatPercent = (value) => {
+      const rounded = Math.round(value * 10) / 10;
+      return Number.isInteger(rounded) ? `${rounded.toFixed(0)}%` : `${rounded.toFixed(1)}%`;
+    };
     this.elements.position.hidden = false;
     this.elements.position.title = 'Приблизительная оценка на основе капитала и ожидаемой ренты. Это не статистическая вероятность победы.';
     this.elements.position.innerHTML = `<span class="position-title">Позиция</span>${estimates.map((row, index) => `
       <span class="position-chip ${hasLeader && index === 0 ? 'leader' : ''} ${!row.active ? 'inactive' : ''}" style="--player-color:${row.color}">
-        <i></i>${esc(row.name)} <strong>${row.percentage.toFixed(0)}%</strong>${hasLeader && index === 0 ? ' <span>лидер</span>' : ''}
+        <i></i>${esc(row.name)} <strong>${formatPercent(row.percentage)}</strong>${hasLeader && index === 0 ? ' <span>лидер</span>' : ''}
       </span>`).join('')}`;
   }
 

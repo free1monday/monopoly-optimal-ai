@@ -149,7 +149,15 @@ export const CARDS_BY_DECK = { chance: CHANCE_CARDS, community: COMMUNITY_CHEST_
 export const DICE_PROBABILITIES = [1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1].map((n) => n / 36);
 
 // Внутренние значения движка — тысячи рублей. 1 = 1 000 ₽, 1500 = 1 500 000 ₽.
-export const money = (value) => `${Math.round(value * 1000).toLocaleString('ru-RU')} ₽`;
+export const money = (value) => {
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return '—';
+  return `${Math.round(amount * 1000).toLocaleString('ru-RU')} ₽`;
+};
 
 // Короткая запись для узких мест (клетки доски, чипы активов).
-export const moneyShort = (value) => `${Math.round(value).toLocaleString('ru-RU')} тыс.`;
+export const moneyShort = (value) => {
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return '—';
+  return `${Math.round(amount).toLocaleString('ru-RU')} тыс.`;
+};

@@ -1003,7 +1003,8 @@ export class MonopolyGame {
       const expectedRentPerRoll = this.ownedProperties(player.id).reduce((sum, property) => (
         sum + this.calculateRent(property.id, player.id, { diceTotal: 7 }) / 40
       ), 0);
-      const score = Math.max(0, this.netWorth(player.id) + expectedRentPerRoll * 40);
+      const raw = this.netWorth(player.id) + expectedRentPerRoll * 40;
+      const score = Number.isFinite(raw) ? Math.max(0, raw) : 0;
       return { playerId: player.id, score };
     });
     const total = scored.reduce((sum, row) => sum + row.score, 0);
@@ -1025,10 +1026,12 @@ export class MonopolyGame {
     let value = player.balance;
     for (const property of this.ownedProperties(playerId)) {
       const cell = PROPERTY_BY_ID[property.id];
+      // У вокзалов и коммунальных клеток нет стоимости дома: без значения по
+      // умолчанию 0 * undefined превращал капитал (и индикатор позиции) в NaN.
+      const houseCost = cell.houseCost || 0;
       value += property.mortgaged ? cell.price / 2 : cell.price;
-      if (!property.hotel) value += property.houses * cell.houseCost;
-      else value += cell.houseCost * 5;
+      value += property.hotel ? houseCost * 5 : property.houses * houseCost;
     }
-    return Math.round(value);
+    return Number.isFinite(value) ? Math.round(value) : 0;
   }
 }
