@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#102a26">
+  <title>Monopoly · Optimal AI</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark">M</span>
+        <div>
+          <h1>MONOPOLY <span>OPTIMAL AI</span></h1>
+          <p>Классическая доска · Markov / expected value</p>
+        </div>
+      </div>
+      <div id="position-indicator" class="position-indicator" hidden aria-label="Примерная оценка позиций игроков"></div>
+      <div class="topbar-actions">
+        <span id="bank-chip" class="bank-chip">Банк: 32 дома · 12 отелей</span>
+        <button id="new-game-button" class="button button-ghost" type="button" hidden>Новая игра</button>
+      </div>
+    </header>
+
+    <main>
+      <section id="lobby" class="lobby">
+        <div class="lobby-card">
+          <div class="eyebrow">НАСТРОЙКА ПАРТИИ</div>
+          <h2>Кто будет играть?</h2>
+          <p class="muted">Выберите режим: живая учебная симуляция с ручным вводом действий или партия против OptimalAI.</p>
+          <div class="form-row">
+            <label for="game-mode">Режим игры</label>
+            <select id="game-mode">
+              <option value="manual" selected>Живая симуляция · вручную</option>
+              <option value="bot">Против ботов · OptimalAI</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label for="player-count">Количество игроков</label>
+            <select id="player-count">
+              <option value="2" selected>2 игрока</option>
+              <option value="3">3 игрока</option>
+              <option value="4">4 игрока</option>
+              <option value="5">5 игроков</option>
+              <option value="6">6 игроков</option>
+            </select>
+          </div>
+          <div id="manual-settings" class="manual-settings">
+            <p class="field-hint">В живом режиме все игроки вводят свои действия по очереди. Кубики вводятся вручную.</p>
+            <div id="player-names" class="player-names"></div>
+          </div>
+          <label class="check-row">
+            <input id="observer-mode" type="checkbox">
+            <span><strong>Режим наблюдателя</strong><small>0 людей · все игроки управляются ИИ</small></span>
+          </label>
+          <div class="form-row speed-row">
+            <label for="speed">Скорость ботов</label>
+            <input id="speed" type="range" min="0" max="4" step="1" value="2">
+            <output id="speed-label" for="speed">Обычная</output>
+          </div>
+          <div class="speed-labels"><span>Медленно</span><span>Мгновенно</span></div>
+          <button id="start-game" class="button button-primary button-large" type="button">Начать партию</button>
+          <div class="lobby-notes">
+            <span>✓ Обязательные аукционы</span><span>✓ 32 дома / 12 отелей</span><span>✓ Лимит 2 обмена за ход</span>
+          </div>
+        </div>
+        <aside class="lobby-side">
+          <div class="ai-card">
+            <div class="ai-orbit">AI</div>
+            <h3>OptimalAI</h3>
+            <p>Стационарное распределение цепи Маркова, веса цветовых групп и ожидаемая рента помогают боту выбирать покупки, ставки, застройку и обмены.</p>
+            <ul>
+              <li>Резерв наличности перед рентой</li>
+              <li>Приоритет группы до 3 домов</li>
+              <li>Объяснение каждого решения</li>
+            </ul>
+          </div>
+          <p class="fine-print">Это детерминированная эвристика на основе Markov / EV, а не математическое доказательство глобально оптимальной политики для всей стохастической игры.</p>
+        </aside>
+      </section>
+
+      <section id="game" class="game" hidden>
+        <div class="game-layout">
+          <div class="board-column">
+            <div id="board" class="board" aria-label="Игровое поле Монополии"></div>
+            <div class="board-legend">
+              <span><i class="legend-dot owner-dot"></i> владелец</span>
+              <span>🏠 дом</span><span>🏨 отель</span><span>Нажмите на клетку для деталей</span>
+            </div>
+          </div>
+
+          <aside class="sidebar">
+            <div id="turn-banner" class="turn-banner"></div>
+            <div id="dice-panel" class="dice-panel"></div>
+            <div class="section-heading"><h2>Игроки</h2><span id="round-label"></span></div>
+            <div id="players" class="players"></div>
+            <div class="section-heading"><h2>Действия</h2><span id="phase-label"></span></div>
+            <div id="action-panel" class="action-panel"></div>
+            <div class="section-heading log-heading"><h2>Лог партии</h2><button id="clear-log-view" class="text-button" type="button">только недавние</button></div>
+            <div id="log" class="log" aria-live="polite"></div>
+          </aside>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">Vanilla JS · State / Engine · OptimalAI · UI &nbsp;—&nbsp; правила классической US-версии</footer>
+  </div>
+
+  <div id="modal-backdrop" class="modal-backdrop" hidden>
+    <div id="modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"></div>
+  </div>
+  <div id="toast" class="toast" hidden></div>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
