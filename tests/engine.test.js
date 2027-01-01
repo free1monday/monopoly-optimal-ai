@@ -99,45 +99,51 @@ test('mortgage and unmortgage include the 10 percent interest', () => {
   assert.equal(game.player(0).balance, 997);
 });
 
-test('a jail double releases the token without another automatic roll', () => {
+test('landing on the jail cell arrests the token', () => {
   const game = makeGame();
   const player = game.currentPlayer;
-  player.position = 10;
-  player.inJail = true;
-  setTurn(game, 0, 'awaitingJail');
-  game.jailAction('roll');
-  game.rollDice([1, 1]);
-  assert.equal(player.inJail, false);
-  assert.equal(player.position, 12);
-  assert.equal(game.state.context.suppressExtraRoll, true);
-  assert.equal(game.state.context.extraRoll, false);
+  player.position = 5;
+  setTurn(game, 0, 'awaitingRoll');
+  game.rollDice([2, 3]);
+  assert.equal(player.position, 10);
+  assert.equal(player.inJail, true);
+  assert.equal(player.jailTurns, 0);
+  assert.equal(game.state.current, 1);
 });
 
-test('failed jail rolls consume turns and the third failure releases for free', () => {
+test('jail turns are resolved with pass or a 50 000 fine only', () => {
   const game = makeGame();
   const player = game.currentPlayer;
   player.position = 10;
   player.inJail = true;
   setTurn(game, 0, 'awaitingJail');
-  game.jailAction('roll');
-  game.rollDice([1, 2]);
+  assert.throws(() => game.jailAction('roll'), /Неизвестное действие тюрьмы/);
+
+  game.jailAction('pass');
   assert.equal(player.jailTurns, 1);
   assert.equal(player.inJail, true);
-  // Интерфейс остаётся в тюремной фазе, но ход уже потрачен.
-  assert.equal(game.state.phase, 'awaitingJail');
-  assert.equal(game.state.context.jailTurnOver, true);
-  assert.throws(() => game.jailAction('pay'), /Ход в тюрьме уже потрачен/);
-  game.endTurn();
   assert.equal(game.state.current, 1);
 
-  // Домашнее правило: после трёх ходов в тюрьме выход бесплатный.
+  setTurn(game, 0, 'awaitingJail');
+  game.jailAction('pay');
+  assert.equal(player.inJail, false);
+  assert.equal(player.jailTurns, 0);
+  assert.equal(player.balance, 1450);
+  assert.equal(game.state.phase, 'awaitingRoll');
+});
+
+test('three skipped jail turns release the token for free with a dice roll', () => {
+  const game = makeGame();
+  const player = game.currentPlayer;
+  player.position = 10;
+  player.inJail = true;
   player.jailTurns = 2;
   setTurn(game, 0, 'awaitingJail');
-  game.jailAction('roll');
-  game.rollDice([1, 2]);
+  game.jailAction('pass');
   assert.equal(player.inJail, false);
-  assert.equal(player.position, 13);
+  assert.equal(player.jailTurns, 0);
   assert.equal(player.balance, 1500);
+  assert.notEqual(player.position, 10);
 });
 
 test('chance cards return to the bottom and jail cards are retained', () => {
@@ -228,7 +234,7 @@ test('manual jail pass skips the turn and the third pass releases for free', () 
   assert.equal(player.inJail, true);
   assert.equal(game.state.current, 1);
 
-  // Третий пропуск подряд освобождает без оплаты залога: rng 0.5 даёт 4 + 4 = 8.
+  // Третий пропуск подряд освобождает без оплаты: rng 0.5 даёт 4 + 4 = 8.
   player.jailTurns = 2;
   setTurn(game, 0, 'awaitingJail');
   game.jailAction('pass');

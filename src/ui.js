@@ -241,8 +241,7 @@ export class GameUI {
       if (state.phase === 'awaitingJail') {
         const player = this.game.currentPlayer;
         if (player.isHuman) return false;
-        if (state.context.jailTurnOver) this.game.endTurn();
-        else this.game.jailAction(this.ai.chooseJailAction(player.id));
+        this.game.jailAction(this.ai.chooseJailAction(player.id));
         return true;
       }
       if (state.phase === 'awaitingPurchase') {
@@ -499,7 +498,7 @@ export class GameUI {
     if (state.phase === 'awaitingRoll') {
       if (this.isManual()) {
         const [first, second] = this.dieValues;
-        const diceKey = `${state.turn}-${state.current}-${state.context.jailRoll ? 'jail' : 'free'}`;
+        const diceKey = `${state.turn}-${state.current}`;
         if (this.diceEntryKey !== diceKey) {
           this.diceEntryKey = diceKey;
           this.dieValues = [1, 1];
@@ -509,7 +508,7 @@ export class GameUI {
         const predicted = next.cell
           ? `Сумма ${d1 + d2} → поле ${next.id} «${next.cell.name}»${next.passedGo ? ' · проход «Вперёд» +200 000 ₽' : ''}`
           : `Сумма ${d1 + d2}`;
-        content = `<p>${state.context.jailRoll ? 'Внесите результат броска: дубль освобождает из тюрьмы и двигает фишку.' : 'Бросьте кубики вживую и внесите оба значения в симулятор.'}</p>
+        content = `<p>Бросьте кубики вживую и внесите оба значения в симулятор.</p>
           <div class="dice-entry">
             <div class="die-row"><span class="die-label">Кубик 1</span><div class="die-buttons">${DIE_FACES.map((face) => `<button class="die-btn ${d1 === face ? 'active' : ''}" type="button" data-die="0" data-value="${face}">${face}</button>`).join('')}</div></div>
             <div class="die-row"><span class="die-label">Кубик 2</span><div class="die-buttons">${DIE_FACES.map((face) => `<button class="die-btn ${d2 === face ? 'active' : ''}" type="button" data-die="1" data-value="${face}">${face}</button>`).join('')}</div></div>
@@ -520,26 +519,17 @@ export class GameUI {
           <p class="dice-preview">${esc(predicted)}</p>
           <div class="action-buttons"><button class="button hint-button" data-action="hint">Показать оптимальное решение AI</button></div>`;
       } else {
-        content = `<p>${state.context.jailRoll ? 'Попытка выбросить дубль для выхода из тюрьмы.' : 'Бросьте две кости, чтобы продолжить ход.'}</p><div class="action-buttons"><button class="button button-primary" data-action="roll">Бросить кости</button><button class="button hint-button" data-action="hint">Подсказка AI</button></div>`;
+        content = `<p>Бросьте две кости, чтобы продолжить ход.</p><div class="action-buttons"><button class="button button-primary" data-action="roll">Бросить кости</button><button class="button hint-button" data-action="hint">Подсказка AI</button></div>`;
       }
-    } else if (state.phase === 'awaitingJail' && state.context.jailTurnOver) {
-      const jailLeft = 3 - player.jailTurns;
-      content = `<p><strong>Вы в тюрьме.</strong> Дубль не выпал — ход в тюрьме потрачен, пропущено ${player.jailTurns}/3.${jailLeft <= 1 ? ' Следующий пропуск освободит бесплатно.' : ` До бесплатного выхода осталось: ${jailLeft}.`}</p>
-        <div class="action-buttons">
-          <button class="button button-primary" data-action="end-turn">Завершить ход</button>
-          <button class="button hint-button" data-action="hint">Подсказка AI</button>
-        </div>`;
     } else if (state.phase === 'awaitingJail') {
       const jailLeft = 3 - player.jailTurns;
+      const passLabel = jailLeft <= 1 ? 'Пропустить ход — и вы свободны (3/3)' : `Пропустить ход (${player.jailTurns + 1}/3)`;
       content = `<p><strong>Вы в тюрьме.</strong> Пропущено ходов: ${player.jailTurns}/3.${jailLeft <= 1 ? ' Следующий пропуск освобождает бесплатно.' : ` До бесплатного выхода осталось: ${jailLeft}.`}</p>
         <div class="action-buttons">
-          <button class="button button-primary" data-action="jail-pass-modal">${jailLeft <= 1 ? 'Пропустить ход — и вы свободны' : `Пропустить ход (${player.jailTurns + 1}/3)`}</button>
-          <button class="button" data-action="jail-pay-modal" ${player.balance < 50 ? 'disabled' : ''}>Внести залог ${money(50)}</button>
+          <button class="button" data-action="jail-pass-modal">${passLabel}</button>
+          <button class="button button-primary" data-action="jail-pay-modal" ${player.balance < 50 ? 'disabled' : ''}>Оплатить штраф ${money(50)}</button>
           ${player.jailCards.length ? '<button class="button" data-action="jail-card-modal">Использовать карточку</button>' : ''}
-          <button class="button hint-button" data-action="hint">Подсказка AI</button>
         </div>`;
-    } else if (state.phase === 'awaitingCard') {
-      content = `<p>${state.pendingCard?.deck === 'chance' ? 'Выпала клетка «Шанс».' : 'Выпала клетка «Общественная казна».'} Внесите вытянутую карту — симулятор применит её эффект.</p><div class="action-buttons"><button class="button button-primary" data-action="open-card">Внести карту</button><button class="button hint-button" data-action="hint">Подсказка AI</button></div>`;
     } else if (state.phase === 'awaitingPurchase') {
       content = `<p>${this.auctionEnabled() ? 'Свободный объект ждёт решения. «Пас» запускает обязательный аукцион.' : 'Свободный объект ждёт решения. Аукцион отключён: при отказе объект остаётся в банке.'}</p><div class="action-buttons"><button class="button button-primary" data-action="open-purchase">Решить покупку</button><button class="button hint-button" data-action="hint">Подсказка AI</button></div>`;
     } else if (state.phase === 'awaitingAuction') {
@@ -567,7 +557,7 @@ export class GameUI {
     if (!state.gameOver && this.game.currentPlayer.isHuman) {
       if (state.phase === 'awaitingCard' && state.pendingCard) required = { key: `card-${state.current}-${state.turn}-${state.pendingCard.deck}`, open: () => this.openCardModal() };
       else if (state.phase === 'awaitingPurchase' && state.pending) required = { key: `purchase-${state.current}-${state.pending.propertyId}`, open: () => this.openPurchaseModal() };
-      else if (state.phase === 'awaitingJail') required = { key: `jail-${state.current}-${state.turn}${state.context.jailTurnOver ? '-over' : ''}`, open: () => this.openJailModal() };
+      else if (state.phase === 'awaitingJail') required = { key: `jail-${state.current}-${state.turn}`, open: () => this.openJailModal() };
     }
     if (state.phase === 'awaitingAuction' && state.auction && this.game.player(state.auction.turn).isHuman) {
       required = { key: `auction-${state.auction.propertyId}-${state.auction.turn}-${state.auction.currentBid}-${state.auction.highestBidder}`, open: () => this.openAuctionModal() };
@@ -622,38 +612,19 @@ export class GameUI {
     const state = this.game.state;
     if (state.phase !== 'awaitingJail') return;
     const player = this.game.currentPlayer;
-    const manual = this.isManual();
     const skipped = player.jailTurns;
     const left = 3 - skipped;
     const isLast = left <= 1;
-    if (state.context.jailTurnOver) {
-      // Дубль не выпал: ход в тюрьме уже потрачен, остаётся только передать кубики.
-      const html = `${this.modalHeader('Вы в тюрьме')}
-        <p><strong>${esc(player.name)}</strong>, дубль не выпал — ход в тюрьме потрачен. Пропущено ходов: <strong>${skipped}/3</strong>.${isLast ? ' Следующий пропуск освободит вас бесплатно.' : ` До бесплатного выхода осталось пропусков: <strong>${left}</strong>.`}</p>
-        <div class="detail-grid"><div><small>Наличные</small><strong>${money(player.balance)}</strong></div><div><small>Залог</small><strong>${money(50)}</strong></div><div><small>Пропущено</small><strong>${skipped}/3</strong></div><div><small>Статус</small><strong>в тюрьме</strong></div></div>
-        <p class="field-hint">На следующем своём ходу вы снова выберете: пропустить ход или внести залог ${money(50)}.</p>
-        ${extra}
-        <div class="modal-actions">
-          ${this.hintButton()}
-          <button class="button button-primary" data-modal-action="jail-end">Завершить ход</button>
-        </div>`;
-      this.openModal(html, `jail-${player.id}-${state.turn}-over`, 'required');
-      return;
-    }
-    const passLabel = isLast
-      ? 'Пропустить ход — и вы свободны (3/3)'
-      : `Пропустить ход (${skipped + 1}/3)`;
+    const passLabel = isLast ? 'Пропустить ход — и вы свободны (3/3)' : `Пропустить ход (${skipped + 1}/3)`;
     const html = `${this.modalHeader('Вы в тюрьме')}
-      <p><strong>${esc(player.name)}</strong>, вы в тюрьме. Пропущено ходов: <strong>${skipped}/3</strong>.${isLast ? ' Этот пропуск — третий, после него вы выходите из тюрьмы бесплатно и двигаетесь на сумму последнего броска.' : ` До бесплатного выхода осталось пропусков: <strong>${left}</strong>.`}</p>
-      <div class="detail-grid"><div><small>Наличные</small><strong>${money(player.balance)}</strong></div><div><small>Залог</small><strong>${money(50)}</strong></div><div><small>Карточки выхода</small><strong>${player.jailCards.length}</strong></div><div><small>Пропущено</small><strong>${skipped}/3</strong></div></div>
-      <p class="field-hint">Домашнее правило: каждый ход в тюрьме — либо пропустить ход, либо внести залог ${money(50)} и сразу бросить кубики. После трёх пропусков выход бесплатный.</p>
+      <p><strong>${esc(player.name)}</strong>, вы в тюрьме. Пропущено ходов: <strong>${skipped}/3</strong>.${isLast ? ' Это третий пропуск: после него вы выходите из тюрьмы бесплатно и бросаете кубики.' : ` До бесплатного выхода осталось пропусков: <strong>${left}</strong>.`}</p>
+      <div class="detail-grid"><div><small>Наличные</small><strong>${money(player.balance)}</strong></div><div><small>Штраф</small><strong>${money(50)}</strong></div><div><small>Пропущено</small><strong>${skipped}/3</strong></div><div><small>Статус</small><strong>в тюрьме</strong></div></div>
+      <p class="field-hint">Каждый ход в тюрьме — либо пропустить ход, либо оплатить штраф ${money(50)} и сразу бросить кубики. После трёх пропусков выход бесплатный.</p>
       ${extra}
-      <div class="modal-actions">
-        ${this.hintButton()}
+      <div class="modal-actions jail-actions">
         <button class="button" data-modal-action="jail-pass">${passLabel}</button>
-        <button class="button button-primary" data-modal-action="jail-pay" ${player.balance < 50 ? 'disabled' : ''}>Внести залог ${money(50)}</button>
-        <button class="button" data-modal-action="jail-roll">${manual ? 'Выйти дублем (бросок)' : 'Попытаться дубль'}</button>
-        <button class="button" data-modal-action="jail-card" ${!player.jailCards.length ? 'disabled' : ''}>Использовать карточку</button>
+        <button class="button button-primary" data-modal-action="jail-pay" ${player.balance < 50 ? 'disabled' : ''}>Оплатить штраф ${money(50)}</button>
+        ${player.jailCards.length ? `<button class="button" data-modal-action="jail-card">Использовать карточку (${player.jailCards.length})</button>` : ''}
       </div>`;
     this.openModal(html, `jail-${player.id}-${state.turn}`, 'required');
   }
@@ -823,8 +794,7 @@ export class GameUI {
         return;
       } else if (action === 'buy') this.game.buyProperty(this.game.currentPlayer.id, propertyId);
       else if (action === 'decline') this.game.declinePurchase(this.game.currentPlayer.id, propertyId);
-      else if (action === 'jail-end') this.game.jailAction('end');
-      else if (action === 'jail-roll' || action === 'jail-card' || action === 'jail-pay' || action === 'jail-pass') this.game.jailAction(action.replace('jail-', ''));
+      else if (action === 'jail-card' || action === 'jail-pay' || action === 'jail-pass') this.game.jailAction(action.replace('jail-', ''));
       else if (action === 'auction-pass') this.game.auctionPass(this.game.state.auction.turn);
       else if (action === 'trade-accept' || action === 'trade-reject') this.game.respondTrade(action === 'trade-accept', this.game.state.pendingTrade.partnerId);
       else if (action === 'build') this.game.buildHouse(this.game.currentPlayer.id, propertyId);

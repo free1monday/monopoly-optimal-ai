@@ -215,7 +215,7 @@ export class OptimalAI {
         return cell.type === 'property' && this.game.ownsMonopoly(opponent.id, cell.group) && this.game.buildingLevel(property) > 0;
       });
     });
-    // Home rule: pass the turn or pay 50 000 ₽ bail; after three passes the
+    // Home rule: pass the turn or pay the 50 000 ₽ fine; after three passes the
     // player leaves jail for free, so staying is cheap but loses tempo.
     const attemptsLeft = 3 - player.jailTurns;
     let action;
@@ -228,18 +228,18 @@ export class OptimalAI {
       reason = 'есть карточка освобождения — выходим бесплатно';
     } else if (earlyGame && !opponentsDeveloped) {
       action = 'pay';
-      reason = 'ранняя фаза: платим 50 000 ₽ и быстрее возвращаемся к скупке свободных клеток';
+      reason = 'ранняя фаза: платим штраф 50 000 ₽ и быстрее возвращаемся к скупке свободных клеток';
     } else if (attemptsLeft > 1) {
       action = 'pass';
-      reason = `поздняя фаза: пропускаем ход дешевле залога, до бесплатного выхода осталось ${attemptsLeft - 1}`;
+      reason = `поздняя фаза: пропускаем ход вместо штрафа, до бесплатного выхода осталось ${attemptsLeft - 1}`;
     } else if (player.balance >= 50 + this.cashReserve(playerId)) {
       action = 'pay';
-      reason = 'последний ход в тюрьме: платим 50 000 ₽, чтобы не терять темп';
+      reason = 'последний ход в тюрьме: платим штраф 50 000 ₽, чтобы не терять темп';
     } else {
       action = 'pass';
       reason = 'последний пропуск даёт бесплатный выход — экономим наличные';
     }
-    this.logDecision(playerId, `${action === 'pass' ? 'пропустить ход в тюрьме' : action === 'pay' ? 'заплатить залог 50 000 ₽' : 'использовать карточку освобождения'}: ${reason}.`);
+    this.logDecision(playerId, `${action === 'pass' ? 'пропустить ход в тюрьме' : action === 'pay' ? 'оплатить штраф 50 000 ₽' : 'использовать карточку освобождения'}: ${reason}.`);
     return action;
   }
 
@@ -470,9 +470,9 @@ export class OptimalAI {
       const action = this.chooseJailAction(playerId);
       const left = 3 - player.jailTurns;
       const tail = ` Пропущено ходов: ${player.jailTurns}/3, до бесплатного выхода осталось ${left}.`;
-      if (action === 'pay') return `Заплатите залог 50 000 ₽ — сразу освободитесь и бросите кубики в этот же ход.${tail}`;
+      if (action === 'pay') return `Оплатите штраф 50 000 ₽ — сразу освободитесь и бросите кубики в этот же ход.${tail}`;
       if (action === 'card') return `Используйте карточку освобождения из тюрьмы — выход бесплатный.${tail}`;
-      return `Пропустите ход: по домашнему правилу после трёх пропусков вы выходите из тюрьмы без оплаты.${tail}`;
+      return `Нажмите «Пропустить ход»: по домашнему правилу после трёх пропусков вы выходите из тюрьмы без оплаты.${tail}`;
     }
     if (phase === 'awaitingRoll') {
       return state.context.jailRoll ? 'Бросайте кости для выхода из тюрьмы. Дубль освобождает и двигает фишку.' : `Бросайте кости. Ваш текущий резерв — ${money(player.balance)}; ИИ рекомендует сохранять ${money(this.cashReserve(playerId))}.`;
