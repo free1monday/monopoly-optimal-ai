@@ -113,7 +113,7 @@ test('a jail double releases the token without another automatic roll', () => {
   assert.equal(game.state.context.extraRoll, false);
 });
 
-test('failed jail rolls consume turns and third failure forces release', () => {
+test('failed jail rolls consume turns and the third failure releases for free', () => {
   const game = makeGame();
   const player = game.currentPlayer;
   player.position = 10;
@@ -125,13 +125,14 @@ test('failed jail rolls consume turns and third failure forces release', () => {
   assert.equal(player.inJail, true);
   assert.equal(game.state.phase, 'awaitingActions');
 
+  // Домашнее правило: после трёх ходов в тюрьме выход бесплатный.
   player.jailTurns = 2;
   setTurn(game, 0, 'awaitingJail');
   game.jailAction('roll');
   game.rollDice([1, 2]);
   assert.equal(player.inJail, false);
   assert.equal(player.position, 13);
-  assert.equal(player.balance, 1450);
+  assert.equal(player.balance, 1500);
 });
 
 test('chance cards return to the bottom and jail cards are retained', () => {
@@ -211,7 +212,7 @@ test('manual hot-seat mode accepts names and manual dice input', () => {
   assert.equal(game.currentPlayer.balance, 1700);
 });
 
-test('manual jail pass records a skipped attempt and third attempt requires a real action', () => {
+test('manual jail pass skips the turn and the third pass releases for free', () => {
   const game = new MonopolyGame({ playerCount: 2, manual: true, rng: () => 0.5 });
   const player = game.currentPlayer;
   player.position = 10;
@@ -219,13 +220,29 @@ test('manual jail pass records a skipped attempt and third attempt requires a re
   setTurn(game, 0, 'awaitingJail');
   game.jailAction('pass');
   assert.equal(player.jailTurns, 1);
+  assert.equal(player.inJail, true);
   assert.equal(game.state.current, 1);
+
+  // Третий пропуск подряд освобождает без оплаты залога: rng 0.5 даёт 4 + 4 = 8.
   player.jailTurns = 2;
   setTurn(game, 0, 'awaitingJail');
-  assert.throws(() => game.jailAction('pass'), /третьей попытке/);
+  game.jailAction('pass');
+  assert.equal(player.inJail, false);
+  assert.equal(player.jailTurns, 0);
+  assert.equal(player.position, 18);
+  assert.equal(player.balance, 1500);
+});
+
+test('manual jail pay releases at once and keeps the bail cost', () => {
+  const game = new MonopolyGame({ playerCount: 2, manual: true, rng: () => 0.5 });
+  const player = game.currentPlayer;
+  player.position = 10;
+  player.inJail = true;
+  setTurn(game, 0, 'awaitingJail');
   game.jailAction('pay');
   assert.equal(player.inJail, false);
   assert.equal(player.balance, 1450);
+  assert.equal(game.state.phase, 'awaitingRoll');
 });
 
 test('position estimate is normalized and reflects the leading player', () => {

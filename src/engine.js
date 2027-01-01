@@ -124,7 +124,7 @@ export class MonopolyGame {
     state.pendingTrade = null;
     state.tradeOffersThisTurn = 0;
     state.phase = this.currentPlayer.inJail ? 'awaitingJail' : 'awaitingRoll';
-    this.log(`Ход ${this.currentPlayer.name}${this.currentPlayer.inJail ? ' (тюрьма)' : ''}.`, 'turn');
+    this.log(`Ход ${this.currentPlayer.name}${this.currentPlayer.inJail ? ` — в тюрьме, пропущено ${this.currentPlayer.jailTurns}/3` : ''}.`, 'turn');
   }
 
   advanceTurn() {
@@ -242,14 +242,8 @@ export class MonopolyGame {
       return;
     }
 
-    this.log(`${player.name}: третья неудачная попытка. Обязательный выход с движением на ${total}.`, 'jail');
-    const card = player.jailCards[0];
-    if (card) {
-      this.useJailCard(player, card);
-    } else if (!this.payBank(player, 50, 'обязательный выход из тюрьмы')) {
-      this.finishTurn();
-      return;
-    }
+    // Домашнее правило: три хода в тюрьме — и игрок выходит без оплаты.
+    this.log(`${player.name}: три хода в тюрьме — освобождение без оплаты и движение на ${total}.`, 'jail');
     player.inJail = false;
     player.jailTurns = 0;
     state.context.forcedRoll = null;
@@ -288,19 +282,33 @@ export class MonopolyGame {
     if (action === 'roll') {
       state.context.jailRoll = true;
       state.phase = 'awaitingRoll';
-      this.log(`${player.name} выбрал попытку выбросить дубль.`, 'jail');
+      this.log(`${player.name} пытается выйти из тюрьмы дублем.`, 'jail');
       return;
     }
     if (action === 'pass') {
-      // Manual hot-seat control: "pass" records a skipped jail attempt and
-      // ends the turn. The third attempt must be an actual roll, card or 50 000 ₽
-      // payment, just as the standard three-attempt rule requires.
-      if (player.jailTurns >= 2) throw new Error('На третьей попытке нужно бросить кости, использовать карточку или заплатить 50 000 ₽');
+      // Home rule: each turn in jail the player chooses between skipping the
+      // turn and paying the 50 000 ₽ bail. After the third skipped turn the
+      // player is released for free and moves by the last dice total.
       player.jailTurns += 1;
       state.context.jailRoll = false;
       state.context.extraRoll = false;
-      this.log(`${player.name} выбрал «пас» и остаётся в тюрьме. Попытка ${player.jailTurns}/3.`, 'jail');
-      this.finishTurn();
+      if (player.jailTurns < 3) {
+        this.log(`${player.name} пропускает ход в тюрьме. Пропущено ${player.jailTurns}/3.`, 'jail');
+        this.finishTurn();
+        return;
+      }
+      // Освобождение по домашнему правилу: бросаем две кости и двигаем фишку.
+      const dice = [this.die(), this.die()];
+      const steps = dice[0] + dice[1];
+      state.dice = [...dice];
+      this.log(`${player.name}: три хода в тюрьме пропущены — освобождение без оплаты, бросок ${dice[0]} + ${dice[1]} = ${steps}.`, 'jail');
+      player.inJail = false;
+      player.jailTurns = 0;
+      state.context.suppressExtraRoll = true;
+      state.context.jailRoll = false;
+      this.movePlayer(player, steps, true);
+      this.resolveLanding(player, { diceTotal: steps, source: 'jail' });
+      this.afterMovement(player);
       return;
     }
     if (action === 'pay') {
@@ -375,7 +383,7 @@ export class MonopolyGame {
     player.jailTurns = 0;
     this.state.context.sentToJail = true;
     this.state.context.extraRoll = false;
-    this.log(`${player.name} отправлен в тюрьму: ${reason}. GO не засчитывается.`, 'jail');
+    this.log(`${player.name} отправлен в тюрьму: ${reason}. «Вперёд» не засчитывается. В тюрьме: пропуск хода или залог 50 000 ₽, после трёх пропусков — освобождение.`, 'jail');
   }
 
   resolveLanding(player, options = {}) {
