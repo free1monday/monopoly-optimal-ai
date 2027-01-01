@@ -11,6 +11,7 @@ const freshContext = () => ({
   sentToJail: false,
   suppressExtraRoll: false,
   jailRoll: false,
+  jailTurnOver: false,
   forcedRoll: null,
   rolls: 0,
 });
@@ -161,7 +162,16 @@ export class MonopolyGame {
   }
 
   endTurn() {
-    if (this.state.phase !== 'awaitingActions') throw new Error('Ход еще не завершен действиями');
+    const state = this.state;
+    if (state.phase === 'awaitingJail' && state.context.jailTurnOver) {
+      // Ход в тюрьме уже потрачен (неудачный дубль) — просто передаём кубики.
+      state.context.jailTurnOver = false;
+      state.context.jailRoll = false;
+      state.context.extraRoll = false;
+      this.finishTurn();
+      return;
+    }
+    if (state.phase !== 'awaitingActions') throw new Error('Ход еще не завершен действиями');
     this.finishTurn();
   }
 
@@ -237,8 +247,12 @@ export class MonopolyGame {
     state.context.extraRoll = false;
     state.context.suppressExtraRoll = true;
     if (player.jailTurns < 3) {
-      this.log(`${player.name}: дубля нет. Ход завершается; попытка ${player.jailTurns}/3.`, 'jail');
-      state.phase = 'awaitingActions';
+      // Игрок остаётся в тюрьме. Фаза awaitingJail остаётся, но ход уже
+      // исчерпан (context.jailTurnOver), поэтому доступно только завершение хода
+      // и тюремное окно не предлагает повторных решений.
+      this.log(`${player.name}: дубля нет. Ход в тюрьме завершён, пропущено ${player.jailTurns}/3.`, 'jail');
+      state.context.jailTurnOver = true;
+      state.phase = 'awaitingJail';
       return;
     }
 
@@ -279,6 +293,9 @@ export class MonopolyGame {
     if (state.phase !== 'awaitingJail') throw new Error('Сейчас не требуется решение по тюрьме');
     const player = this.currentPlayer;
     if (!player.inJail) throw new Error('Игрок не в тюрьме');
+    if (state.context.jailTurnOver && action !== 'end') {
+      throw new Error('Ход в тюрьме уже потрачен — завершите ход');
+    }
     if (action === 'roll') {
       state.context.jailRoll = true;
       state.phase = 'awaitingRoll';
@@ -322,6 +339,14 @@ export class MonopolyGame {
       state.context.jailRoll = false;
       state.phase = 'awaitingRoll';
       this.log(`${player.name} заплатил 50 000 ₽ и снова может бросить кости.`, 'jail');
+      return;
+    }
+    if (action === 'end') {
+      state.context.jailTurnOver = false;
+      state.context.jailRoll = false;
+      state.context.extraRoll = false;
+      this.log(`${player.name} завершает ход в тюрьме. Пропущено ${player.jailTurns}/3.`, 'jail');
+      this.finishTurn();
       return;
     }
     if (action === 'card') {
@@ -428,7 +453,9 @@ export class MonopolyGame {
       this.sendToJail(player, 'клетка «Отправляйтесь в тюрьму»');
       return;
     }
-    if (cell.type === 'jail') this.log(`${player.name} просто посещает тюрьму.`, 'jail');
+    if (cell.type === 'jail') {
+      this.log(`${player.name} на клетке «Тюрьма» — это просто визит: ${player.name} не арестован и продолжает ход как обычно.`, 'jail');
+    }
     if (cell.type === 'freeParking') this.log(`${player.name} на бесплатной стоянке — без штрафов.`, 'info');
     if (cell.type === 'go') this.log(`${player.name} на «Вперёд».`, 'info');
   }

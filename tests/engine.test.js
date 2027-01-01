@@ -123,7 +123,12 @@ test('failed jail rolls consume turns and the third failure releases for free', 
   game.rollDice([1, 2]);
   assert.equal(player.jailTurns, 1);
   assert.equal(player.inJail, true);
-  assert.equal(game.state.phase, 'awaitingActions');
+  // Интерфейс остаётся в тюремной фазе, но ход уже потрачен.
+  assert.equal(game.state.phase, 'awaitingJail');
+  assert.equal(game.state.context.jailTurnOver, true);
+  assert.throws(() => game.jailAction('pay'), /Ход в тюрьме уже потрачен/);
+  game.endTurn();
+  assert.equal(game.state.current, 1);
 
   // Домашнее правило: после трёх ходов в тюрьме выход бесплатный.
   player.jailTurns = 2;
