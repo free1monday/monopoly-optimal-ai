@@ -31,7 +31,7 @@ const shuffled = (cards, rng) => {
  */
 export class MonopolyGame {
   constructor({
-    playerCount = 4, human = true, manual = false, names = [], rng = Math.random, cardsAuto = false,
+    playerCount = 4, human = true, manual = false, names = [], rng = Math.random, cardsAuto = false, auction = true,
   } = {}) {
     if (playerCount < 2 || playerCount > 6) throw new Error('Игроков должно быть от 2 до 6');
     this.rng = rng;
@@ -39,6 +39,9 @@ export class MonopolyGame {
     // Manual hot-seat mode asks which real card was drawn (cardsAuto = false);
     // bots and auto mode draw from the shuffled deck as usual.
     this.cardsAuto = cardsAuto;
+    // House rule: with auction disabled a declined property simply stays in the
+    // bank (no open auction phase is ever started).
+    this.auctionEnabled = auction !== false;
     this.logSequence = 0;
     const botNumber = { value: 0 };
     const players = Array.from({ length: playerCount }, (_, id) => {
@@ -63,6 +66,7 @@ export class MonopolyGame {
     this.state = {
       players,
       manual,
+      auctionEnabled: this.auctionEnabled,
       properties: BOARD.filter((cell) => cell.price).map((cell) => ({
         id: cell.id, owner: null, houses: 0, hotel: false, mortgaged: false,
       })),
@@ -554,13 +558,23 @@ export class MonopolyGame {
       throw new Error('Отказ сейчас недоступен');
     }
     const player = this.player(playerId);
-    this.log(`${player.name} отказался от покупки «${PROPERTY_BY_ID[propertyId].name}» — обязательный аукцион.`, 'auction');
     state.pending = null;
+    if (!this.auctionEnabled) {
+      this.log(`${player.name} отказался от покупки «${PROPERTY_BY_ID[propertyId].name}» — объект остаётся в банке (аукцион отключён).`, 'auction');
+      if (state.phase === 'awaitingPurchase') state.phase = 'awaitingActions';
+      return;
+    }
+    this.log(`${player.name} отказался от покупки «${PROPERTY_BY_ID[propertyId].name}» — обязательный аукцион.`, 'auction');
     this.startAuction(propertyId);
   }
 
   startAuction(propertyId) {
     const state = this.state;
+    if (!this.auctionEnabled) {
+      state.pending = null;
+      if (state.phase === 'awaitingPurchase') state.phase = 'awaitingActions';
+      return;
+    }
     const first = state.players.find((player) => player.active);
     if (!first) return;
     state.auction = {

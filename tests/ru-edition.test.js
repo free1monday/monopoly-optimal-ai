@@ -103,3 +103,68 @@ test('подсказка ИИ работает в фазе ввода карты
   assert.match(hint, /Шанс/);
   assert.match(hint, /16 карт/);
 });
+
+test('режим без аукциона: отказ оставляет объект в банке и не запускает торги', () => {
+  const game = new MonopolyGame({
+    playerCount: 2, manual: true, names: ['Игрок 1', 'Игрок 2'], cardsAuto: false, auction: false, rng: () => 0.42,
+  });
+  assert.equal(game.state.auctionEnabled, false);
+  game.rollDice([1, 2]); // Нагатинская улица, клетка 3
+  assert.equal(game.state.phase, 'awaitingPurchase');
+  game.declinePurchase(0, 3);
+  assert.equal(game.state.phase, 'awaitingActions');
+  assert.equal(game.state.auction, null);
+  assert.equal(game.propertyState(3).owner, null);
+  assert.match(game.state.log[game.state.log.length - 1].text, /аукцион отключён/);
+  // ход можно корректно завершить
+  game.endTurn();
+  assert.equal(game.state.phase, 'awaitingRoll');
+  assert.equal(game.state.current, 1);
+});
+
+test('по умолчанию аукцион включён и работает как раньше', () => {
+  const game = new MonopolyGame({ playerCount: 2, human: false, rng: () => 0.42 });
+  assert.equal(game.state.auctionEnabled, true);
+  game.state.current = 0;
+  game.state.phase = 'awaitingPurchase';
+  game.state.pending = { type: 'purchase', propertyId: 3 };
+  game.declinePurchase(0, 3);
+  assert.equal(game.state.phase, 'awaitingAuction');
+  assert.equal(game.state.auction.propertyId, 3);
+});
+
+test('бот-партия без аукциона завершается и не содержит фазы торгов', () => {
+  let s = 12345;
+  const rng = () => { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648; };
+  const game = new MonopolyGame({ playerCount: 4, human: false, rng, auction: false });
+  const ai = new OptimalAI(game);
+  let guard = 0;
+  let auctions = 0;
+  while (!game.state.gameOver && guard < 20000) {
+    guard += 1;
+    const state = game.state;
+    if (state.phase === 'awaitingRoll') game.rollDice();
+    else if (state.phase === 'awaitingJail') game.jailAction(ai.chooseJailAction(state.current));
+    else if (state.phase === 'awaitingPurchase') {
+      const decision = ai.decidePurchase(state.current);
+      if (decision.buy) game.buyProperty(state.current, state.pending.propertyId);
+      else game.declinePurchase(state.current, state.pending.propertyId);
+    } else if (state.phase === 'awaitingAuction') { auctions += 1; game.auctionPass(state.auction.turn); }
+    else if (state.phase === 'awaitingActions') {
+      const action = ai.takeTurnAction(state.current);
+      if (!action) game.endTurn();
+      else if (action.type === 'build') game.buildHouse(state.current, action.propertyId);
+      else if (action.type === 'sell') game.sellBuilding(state.current, action.propertyId);
+      else if (action.type === 'mortgage') game.mortgageProperty(state.current, action.propertyId);
+      else if (action.type === 'unmortgage') game.unmortgageProperty(state.current, action.propertyId);
+      else if (action.type === 'trade') game.createTradeOffer(action.trade);
+    } else if (state.phase === 'awaitingTrade') {
+      const evaluation = ai.evaluateTrade(state.pendingTrade, state.pendingTrade.partnerId);
+      game.respondTrade(evaluation.accept, state.pendingTrade.partnerId);
+    } else if (state.phase === 'awaitingCard') {
+      game.cardAction(game.state.decks[state.pendingCard.deck][0]);
+    } else break;
+  }
+  assert.equal(auctions, 0);
+  assert.ok(guard < 20000, 'партия не должна зацикливаться');
+});

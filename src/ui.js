@@ -55,6 +55,7 @@ export class GameUI {
     this.toastTimer = null;
     this.dieValues = [1, 1];
     this.diceEntryKey = '';
+    this.auctionRule = 'off';
     this.nameValues = Array.from({ length: 6 }, (_, index) => `Игрок ${index + 1}`);
     this.elements = {
       lobby: $('#lobby'), game: $('#game'), board: $('#board'), players: $('#players'),
@@ -72,6 +73,12 @@ export class GameUI {
     $('#start-game').addEventListener('click', () => this.startGame());
     $('#game-mode').addEventListener('change', () => this.renderLobbySettings());
     $('#player-count').addEventListener('change', () => this.renderLobbySettings());
+    $('#auction-mode').addEventListener('click', (event) => {
+      const button = event.target.closest('[data-auction]');
+      if (!button) return;
+      this.auctionRule = button.dataset.auction;
+      this.renderLobbySettings();
+    });
     $('#player-names').addEventListener('input', (event) => {
       const input = event.target.closest('[data-player-name]');
       if (input) this.nameValues[Number(input.dataset.playerName)] = input.value;
@@ -131,9 +138,21 @@ export class GameUI {
   }
 
   isManual() { return Boolean(this.game?.state.manual); }
+  auctionEnabled() { return this.game?.state.auctionEnabled !== false; }
 
   renderLobbySettings() {
     const manual = $('#game-mode').value === 'manual';
+    const auctionOn = this.auctionRule === 'on';
+    const auctionNote = $('#lobby-rule-auction');
+    if (auctionNote) {
+      auctionNote.textContent = auctionOn ? '✓ Обязательные аукционы' : '✓ Без аукциона: отказ = объект в банке';
+      auctionNote.classList.toggle('rule-off', !auctionOn);
+    }
+    document.querySelectorAll('#auction-mode .seg-btn').forEach((button) => {
+      const active = button.dataset.auction === this.auctionRule;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
     $('#manual-settings').hidden = !manual;
     const observer = $('#observer-mode');
     observer.disabled = manual;
@@ -154,7 +173,8 @@ export class GameUI {
     const human = manual ? false : !$('#observer-mode').checked;
     const names = manual ? this.nameValues.slice(0, playerCount) : [];
     this.speed = Number($('#speed').value);
-    this.game = new MonopolyGame({ playerCount, human, manual, names, cardsAuto: !manual });
+    const auction = this.auctionRule === 'on';
+    this.game = new MonopolyGame({ playerCount, human, manual, names, cardsAuto: !manual, auction });
     this.ai = new OptimalAI(this.game);
     this.elements.lobby.hidden = true;
     this.elements.game.hidden = false;
@@ -503,7 +523,7 @@ export class GameUI {
     } else if (state.phase === 'awaitingCard') {
       content = `<p>${state.pendingCard?.deck === 'chance' ? 'Выпала клетка «Шанс».' : 'Выпала клетка «Общественная казна».'} Внесите вытянутую карту — симулятор применит её эффект.</p><div class="action-buttons"><button class="button button-primary" data-action="open-card">Внести карту</button><button class="button hint-button" data-action="hint">Подсказка AI</button></div>`;
     } else if (state.phase === 'awaitingPurchase') {
-      content = '<p>Свободный объект ждёт решения. «Пас» запускает обязательный аукцион.</p><div class="action-buttons"><button class="button button-primary" data-action="open-purchase">Решить покупку</button><button class="button hint-button" data-action="hint">Подсказка AI</button></div>';
+      content = `<p>${this.auctionEnabled() ? 'Свободный объект ждёт решения. «Пас» запускает обязательный аукцион.' : 'Свободный объект ждёт решения. Аукцион отключён: при отказе объект остаётся в банке.'}</p><div class="action-buttons"><button class="button button-primary" data-action="open-purchase">Решить покупку</button><button class="button hint-button" data-action="hint">Подсказка AI</button></div>`;
     } else if (state.phase === 'awaitingAuction') {
       const humanTurn = state.auction && state.auction.turn === player.id;
       content = `<p>${humanTurn ? 'Ваша очередь ставки на аукционе.' : `${esc(this.game.player(state.auction?.turn)?.name || 'Бот')} делает ставку.`}</p><div class="action-buttons">${humanTurn ? '<button class="button button-primary" data-action="open-auction">Ставка / пас</button>' : ''}<button class="button hint-button" data-action="hint">Подсказка AI</button></div>`;
@@ -572,11 +592,11 @@ export class GameUI {
     const player = this.game.currentPlayer;
     const property = this.game.propertyState(cell.id);
     const html = `${this.modalHeader(`Покупка: ${cell.name}`)}
-      <p>${esc(player.name)}, вы попали на свободный объект. Если выберете «Пас», банк немедленно проведёт аукцион со стартовой ставкой 1 000 ₽.</p>
+      <p>${esc(player.name)}, вы попали на свободный объект. ${this.auctionEnabled() ? 'Если выберете «Пас», банк немедленно проведёт аукцион со стартовой ставкой 1 000 ₽.' : 'Аукцион в этой партии отключён: при отказе объект просто останется в банке.'}</p>
       <div class="detail-grid"><div><small>Цена</small><strong>${money(cell.price)}</strong></div><div><small>Ваш баланс после покупки</small><strong>${money(player.balance - cell.price)}</strong></div><div><small>Базовая рента</small><strong>${cell.type === 'property' ? money(cell.rents[0]) : cell.type === 'railroad' ? `от ${money(25)}` : '4× / 10× бросок'}</strong></div><div><small>Вес группы AI</small><strong>${GROUP_WEIGHTS[cell.group]}</strong></div></div>
       <p>Текущий владелец: банк. ${property.mortgaged ? 'Объект в залоге.' : ''}</p>
       ${extra}
-      <div class="modal-actions">${this.hintButton()}<button class="button button-danger" data-modal-action="decline" data-property-id="${cell.id}">Пас · аукцион</button><button class="button button-primary" data-modal-action="buy" data-property-id="${cell.id}" ${player.balance < cell.price ? 'disabled' : ''}>Купить за ${money(cell.price)}</button></div>`;
+      <div class="modal-actions">${this.hintButton()}<button class="button button-danger" data-modal-action="decline" data-property-id="${cell.id}">${this.auctionEnabled() ? 'Пас · аукцион' : 'Пас · оставить в банке'}</button><button class="button button-primary" data-modal-action="buy" data-property-id="${cell.id}" ${player.balance < cell.price ? 'disabled' : ''}>Купить за ${money(cell.price)}</button></div>`;
     this.openModal(html, `purchase-${player.id}-${cell.id}`, 'required');
   }
 

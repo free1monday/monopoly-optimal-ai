@@ -51,6 +51,13 @@
             <p class="field-hint">В живом режиме все игроки вводят свои действия по очереди. Кубики вводятся вручную.</p>
             <div id="player-names" class="player-names"></div>
           </div>
+          <div class="form-row rule-row">
+            <label>Если отказались от покупки</label>
+            <div id="auction-mode" class="segmented" role="group" aria-label="Правило аукциона при отказе от покупки">
+              <button type="button" class="seg-btn" data-auction="off" aria-pressed="true">Без аукциона · объект в банк</button>
+              <button type="button" class="seg-btn" data-auction="on" aria-pressed="false">Аукцион</button>
+            </div>
+          </div>
           <label class="check-row">
             <input id="observer-mode" type="checkbox">
             <span><strong>Режим наблюдателя</strong><small>0 людей · все игроки управляются ИИ</small></span>
@@ -63,7 +70,7 @@
           <div class="speed-labels"><span>Медленно</span><span>Мгновенно</span></div>
           <button id="start-game" class="button button-primary button-large" type="button">Начать партию</button>
           <div class="lobby-notes">
-            <span>✓ Обязательные аукционы</span><span>✓ 32 дома / 12 отелей</span><span>✓ Лимит 2 обмена за ход</span>
+            <span id="lobby-rule-auction">✓ Обязательные аукционы</span><span>✓ 32 дома / 12 отелей</span><span>✓ Лимит 2 обмена за ход</span>
           </div>
         </div>
         <aside class="lobby-side">
